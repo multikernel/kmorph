@@ -23,6 +23,7 @@ struct mk_halt {
 
 #define MK_IOC_START	_IOW(MK_KEXEC_IOC_MAGIC, 1, struct mk_start)
 #define MK_IOC_HALT	_IOW(MK_KEXEC_IOC_MAGIC, 2, struct mk_halt)
+#define MK_IOC_FENCE	_IO(MK_KEXEC_IOC_MAGIC, 6)
 
 unsigned long mksys_kexec_flags(int mk_id, bool has_initrd)
 {
@@ -74,30 +75,31 @@ int mksys_kexec_unload(int mk_id)
 
 int mksys_start(int fd)
 {
-	struct mk_start start = { 0 };
+	struct mk_start start = { .flags = MK_KEXEC_START_MAY_FENCE };
 
 	return ioctl(fd, MK_IOC_START, &start) < 0 ? -errno : 0;
 }
 
-static int halt_instance(int mk_id, uint32_t flags, uint32_t timeout_ms)
+static int instance_ioctl(int mk_id, unsigned long cmd, void *arg)
 {
-	struct mk_halt halt = { .flags = flags, .timeout_ms = timeout_ms };
 	int fd, ret;
 
 	fd = kexec_file_load(-1, -1, NULL, mksys_kexec_open_flags(mk_id));
 	if (fd < 0)
 		return fd;
-	ret = ioctl(fd, MK_IOC_HALT, &halt) < 0 ? -errno : 0;
+	ret = ioctl(fd, cmd, arg) < 0 ? -errno : 0;
 	close(fd);
 	return ret;
 }
 
 int mksys_halt(int mk_id)
 {
-	return halt_instance(mk_id, 0, MK_HALT_TIMEOUT_MS);
+	struct mk_halt halt = { .timeout_ms = MK_HALT_TIMEOUT_MS };
+
+	return instance_ioctl(mk_id, MK_IOC_HALT, &halt);
 }
 
 int mksys_fence(int mk_id)
 {
-	return halt_instance(mk_id, MK_KEXEC_HALT_FORCE, 0);
+	return instance_ioctl(mk_id, MK_IOC_FENCE, NULL);
 }

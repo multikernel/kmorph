@@ -14,7 +14,7 @@
 #define MK_ID_PREDECESSOR 0
 
 #define MK_KEXEC_IOC_MAGIC		0xB9
-#define MK_KEXEC_HALT_FORCE		0x00000001
+#define MK_KEXEC_START_MAY_FENCE		0x00000001
 
 /* An unload is refused while the instance runs, so a halt waits for it to stop. */
 #define MK_HALT_TIMEOUT_MS		30000
@@ -28,8 +28,10 @@ int mksys_kexec_load(int kernel_fd, int initrd_fd, const char *cmdline, int mk_i
 
 /* All return 0 or a negative errno. */
 int mksys_kexec_unload(int mk_id);
+/* Starts a successor: the instance may fence this kernel. */
 int mksys_start(int fd);
 int mksys_halt(int mk_id);
+/* Only the predecessor takes one, and only from a successor it started. */
 int mksys_fence(int mk_id);
 
 #endif
