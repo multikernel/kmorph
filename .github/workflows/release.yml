@@ -1,38 +1,66 @@
 name: Release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ['v*']
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  TAG: ${{ github.ref_name }}
 
 jobs:
   packages:
     strategy:
-      fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     env:
-      TAG: ${{ github.event.release.tag_name }}
       NFPM_VERSION: v2.49.0
     steps:
       - uses: actions/checkout@v5
+      - name: Check the tag against the Makefile
+        run: |
+          version=$(sed -n 's/^VERSION *= *//p' Makefile)
+          [ "v$version" = "$TAG" ] || { echo "::error::tag $TAG, Makefile says $version"; exit 1; }
       - name: Install dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools cpio
           go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@$NFPM_VERSION"
-      - name: Check the tag against the Makefile
-        run: |
-          version=$(sed -n 's/^VERSION *= *//p' Makefile)
-          [ "v$version" = "$TAG" ] || { echo "::error::tag $TAG, Makefile says $version"; exit 1; }
       - name: Test
         run: make -j"$(nproc)" check
       - name: Build packages
         run: make -j"$(nproc)" packages NFPM="$(go env GOPATH)/bin/nfpm"
-      - name: Attach packages to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" build/pkg/*.deb build/pkg/*.rpm --clobber
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.runner }}
+          path: |
+            build/pkg/*.deb
+            build/pkg/*.rpm
+          if-no-files-found: error
+
+  # A release appears only once both architectures have built, so it
+  # never shows up with half its packages.
+  release:
+    needs: packages
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: packages
+          merge-multiple: true
+      - name: Publish the release
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" packages/* --clobber
+          else
+            case "$TAG" in *-*) pre=--prerelease ;; *) pre= ;; esac
+            gh release create "$TAG" packages/* --verify-tag --generate-notes $pre
+          fi
