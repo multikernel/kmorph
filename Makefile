@@ -121,10 +121,30 @@ install: all
 	$(INSTALL) -m 0755 dist/initramfs-tools/hooks/kmorph $(DESTDIR)$(IRTDIR)/hooks/
 	$(INSTALL) -m 0755 dist/initramfs-tools/scripts/init-premount/kmorph $(DESTDIR)$(IRTDIR)/scripts/init-premount/
 
+# Both programs are static in a package, so the one build serves the deb
+# and the rpm on any distribution. It has its own directory because it
+# is built with another libc and PREFIX than the host build.
+# Between tags git describe appends "-<commits>-g<sha>", which as a
+# package version would read as a prerelease and sort before the tag.
+VERSION  ?= $(or $(shell git describe --tags --match 'v*' 2>/dev/null | \
+		sed 's/^v//; s/-\([0-9]*\)-g/+\1.g/'),0.0.0)
+PKG       = $(BUILD)/pkg
+PKG_ARCH  = $(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(firstword $(subst -, ,$(shell $(CC) -dumpmachine)))))
+NFPM     ?= nfpm
+
+packages:
+	rm -rf $(PKG)/root
+	$(MAKE) BUILD=$(PKG) STATIC=1 PREFIX=/usr DESTDIR=$(abspath $(PKG))/root install
+	sed 's|@ROOT@|$(PKG)/root|' dist/packaging/nfpm.yaml > $(PKG)/nfpm.yaml
+	for p in deb rpm; do \
+		VERSION=$(VERSION) ARCH=$(PKG_ARCH) \
+		$(NFPM) package -f $(PKG)/nfpm.yaml -p $$p -t $(PKG) || exit 1; \
+	done
+
 clean:
 	rm -rf $(BUILD)
 
 -include $(LIB_OBJS:.o=.d) $(KMORPHD_OBJS:.o=.d) $(KMORPH_OBJS:.o=.d)
 -include $(BUILD)/kmorphd/main.d $(BUILD)/kmorph/main.d
 
-.PHONY: all check static-kmorphd install clean FORCE
+.PHONY: all check static-kmorphd install packages clean FORCE

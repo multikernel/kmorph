@@ -73,6 +73,7 @@ directly and needs no other tool.
 make                 # build/bin/kmorph, build/bin/kmorphd and a static kmorphd
 make check           # unit tests
 make install         # binaries to $(PREFIX)/bin, default /usr/local
+make packages        # a .deb and an .rpm in build/pkg, with nfpm
 ```
 
 The dependencies are libc, musl-gcc for the static kmorphd the successor

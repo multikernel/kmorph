@@ -1,0 +1,50 @@
+# Built by "make packages", which points @ROOT@ at a tree staged by
+# make install and sets VERSION and ARCH to match it.
+name: kmorph
+arch: ${ARCH}
+platform: linux
+version: ${VERSION}
+section: admin
+priority: optional
+maintainer: Cong Wang <cwang@multikernel.io>
+description: |
+  Kernel takeover for multikernel hosts
+  kmorph keeps a successor kernel armed beside the running one, to take
+  the machine over when the running kernel dies or is upgraded.
+homepage: https://github.com/multikernel/kmorph
+license: Apache-2.0
+
+contents:
+  - src: @ROOT@/usr/bin/
+    dst: /usr/bin/
+    type: tree
+  - src: @ROOT@/usr/lib/kmorph/
+    dst: /usr/lib/kmorph/
+    type: tree
+  - src: @ROOT@/usr/lib/systemd/system/
+    dst: /usr/lib/systemd/system/
+    type: tree
+  - src: @ROOT@/usr/lib/dracut/modules.d/
+    dst: /usr/lib/dracut/modules.d/
+    type: tree
+  - src: @ROOT@/etc/kmorph/
+    dst: /etc/kmorph/
+    type: tree
+  - src: @ROOT@/usr/lib/kernel/install.d/
+    dst: /usr/lib/kernel/install.d/
+    type: tree
+    packager: rpm
+  # The kernel hook is one script under two names: kernel-install runs
+  # it on rpm distributions, postinst.d on Debian, which is also the
+  # only one with initramfs-tools.
+  - src: @ROOT@/etc/kernel/postinst.d/
+    dst: /etc/kernel/postinst.d/
+    type: tree
+    packager: deb
+  - src: @ROOT@/usr/share/initramfs-tools/
+    dst: /usr/share/initramfs-tools/
+    type: tree
+    packager: deb
+
+scripts:
+  preremove: dist/packaging/preremove.sh
