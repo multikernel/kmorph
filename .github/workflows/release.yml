@@ -24,10 +24,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools cpio
           go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@$NFPM_VERSION"
+      - name: Check the tag against the Makefile
+        run: |
+          version=$(sed -n 's/^VERSION *= *//p' Makefile)
+          [ "v$version" = "$TAG" ] || { echo "::error::tag $TAG, Makefile says $version"; exit 1; }
       - name: Test
         run: make -j"$(nproc)" check
       - name: Build packages
-        run: make -j"$(nproc)" packages VERSION="${TAG#v}" NFPM="$(go env GOPATH)/bin/nfpm"
+        run: make -j"$(nproc)" packages NFPM="$(go env GOPATH)/bin/nfpm"
       - name: Attach packages to the release
         env:
           GH_TOKEN: ${{ github.token }}

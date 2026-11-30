@@ -1,3 +1,5 @@
+VERSION = 0.1.0
+
 CC      ?= gcc
 CFLAGS  ?= -O2 -g
 LDFLAGS ?=
@@ -87,6 +89,11 @@ $(BUILD)/%.o: %.c $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(WARN) -MMD -MP -c -o $@ $<
 
+# The version is a line of this file, so nothing else tells make that
+# the one object holding it is out of date.
+$(BUILD)/kmorph/main.o: CPPFLAGS += -DKMORPH_VERSION='"$(VERSION)"'
+$(BUILD)/kmorph/main.o: Makefile
+
 $(BUILD)/tests/%: tests/%.c $(KMORPHD_OBJS) $(KMORPH_OBJS) $(LIBKMORPH) $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(WARN) -Itests -Ikmorphd -Ikmorph $(LDFLAGS) -o $@ $(filter-out $(FLAGS_STAMP),$^)
@@ -126,10 +133,10 @@ install: all
 # Both programs are static in a package, so the one build serves the deb
 # and the rpm on any distribution. It has its own directory because it
 # is built with another libc and PREFIX than the host build.
-# Between tags git describe appends "-<commits>-g<sha>", which as a
-# package version would read as a prerelease and sort before the tag.
-VERSION  ?= $(or $(shell git describe --tags --match 'v*' 2>/dev/null | \
-		sed 's/^v//; s/-\([0-9]*\)-g/+\1.g/'),0.0.0)
+# A tree past its release tag gets "+<commits>.g<sha>", to sort after
+# the release it follows.
+PKG_VERSION = $(VERSION)$(shell git describe --tags --match 'v$(VERSION)' 2>/dev/null | \
+		sed -n 's/^v$(VERSION)-\([0-9]*\)-g\(.*\)/+\1.g\2/p')
 PKG       = $(BUILD)/pkg
 PKG_ARCH  = $(patsubst x86_64,amd64,$(patsubst aarch64,arm64,$(firstword $(subst -, ,$(shell $(CC) -dumpmachine)))))
 NFPM     ?= nfpm
@@ -140,7 +147,7 @@ packages:
 	$(STRIP) $(PKG)/root/usr/bin/kmorph $(PKG)/root/usr/bin/kmorphd
 	sed 's|@ROOT@|$(PKG)/root|' dist/packaging/nfpm.yaml > $(PKG)/nfpm.yaml
 	for p in deb rpm; do \
-		VERSION=$(VERSION) ARCH=$(PKG_ARCH) \
+		VERSION=$(PKG_VERSION) ARCH=$(PKG_ARCH) \
 		$(NFPM) package -f $(PKG)/nfpm.yaml -p $$p -t $(PKG) || exit 1; \
 	done
 

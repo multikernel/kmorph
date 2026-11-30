@@ -62,7 +62,8 @@ static const char *const verbs[] = { "image", "arm", "disarm", "status", "upgrad
 
 static void usage(void)
 {
-	fprintf(stderr, "usage: kmorph <image|arm|disarm|status|upgrade|watch> [--config PATH]\n");
+	fprintf(stderr, "usage: kmorph <image|arm|disarm|status|upgrade|watch> [--config PATH]\n"
+			"       kmorph --version\n");
 	exit(2);
 }
 
@@ -70,6 +71,7 @@ int main(int argc, char **argv)
 {
 	static const struct option opts[] = {
 		{ "config", required_argument, NULL, 'c' },
+		{ "version", no_argument, NULL, 'V' },
 		{ NULL, 0, NULL, 0 },
 	};
 	struct kmorph_config cfg;
@@ -81,6 +83,7 @@ int main(int argc, char **argv)
 	while ((c = getopt_long(argc, argv, "c:", opts, NULL)) != -1) {
 		switch (c) {
 		case 'c': config_path = optarg; break;
+		case 'V': printf("kmorph %s\n", KMORPH_VERSION); return 0;
 		default: usage();
 		}
 	}
