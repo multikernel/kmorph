@@ -4,10 +4,12 @@ LDFLAGS ?=
 PREFIX  ?= /usr/local
 DESTDIR ?=
 INSTALL ?= install
+STRIP   ?= strip
 
 ifneq ($(CROSS_COMPILE),)
 CC      = $(CROSS_COMPILE)gcc
 AR      = $(CROSS_COMPILE)ar
+STRIP   = $(CROSS_COMPILE)strip
 endif
 
 ifeq ($(STATIC),1)
@@ -135,6 +137,7 @@ NFPM     ?= nfpm
 packages:
 	rm -rf $(PKG)/root
 	$(MAKE) BUILD=$(PKG) STATIC=1 PREFIX=/usr DESTDIR=$(abspath $(PKG))/root install
+	$(STRIP) $(PKG)/root/usr/bin/kmorph $(PKG)/root/usr/bin/kmorphd
 	sed 's|@ROOT@|$(PKG)/root|' dist/packaging/nfpm.yaml > $(PKG)/nfpm.yaml
 	for p in deb rpm; do \
 		VERSION=$(VERSION) ARCH=$(PKG_ARCH) \

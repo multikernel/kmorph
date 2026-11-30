@@ -45,6 +45,16 @@ contents:
     dst: /usr/share/initramfs-tools/
     type: tree
     packager: deb
+  - src: LICENSE
+    dst: /usr/share/doc/kmorph/copyright
+    packager: deb
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/licenses/kmorph/LICENSE
+    packager: rpm
+    file_info:
+      mode: 0644
 
 scripts:
   preremove: dist/packaging/preremove.sh
