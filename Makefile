@@ -38,15 +38,22 @@ TEST_BINS    = $(TEST_SRCS:tests/%.c=$(BUILD)/tests/%)
 LIBKMORPH = $(BUILD)/libkmorph.a
 BIN       = $(BUILD)/bin
 
+# make compares only timestamps, so objects built with one PREFIX, CC or
+# set of flags would be reused as they are under another. PREFIX is the
+# one that hurts: it is compiled in, and a package staged from objects
+# built without it looks for its helper under /usr/local.
+FLAGS_STAMP = $(BUILD)/.flags
+export KMORPH_FLAGS := $(CC) $(ALL_CFLAGS) $(WARN) $(LDFLAGS)
+
 all: $(BIN)/kmorphd $(BIN)/kmorph static-kmorphd
 
-$(BIN)/kmorphd: $(BUILD)/kmorphd/main.o $(KMORPHD_OBJS) $(LIBKMORPH)
+$(BIN)/kmorphd: $(BUILD)/kmorphd/main.o $(KMORPHD_OBJS) $(LIBKMORPH) $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
-	$(CC) $(LDFLAGS) -o $@ $^
+	$(CC) $(LDFLAGS) -o $@ $(filter-out $(FLAGS_STAMP),$^)
 
-$(BIN)/kmorph: $(BUILD)/kmorph/main.o $(KMORPH_OBJS) $(LIBKMORPH)
+$(BIN)/kmorph: $(BUILD)/kmorph/main.o $(KMORPH_OBJS) $(LIBKMORPH) $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
-	$(CC) $(LDFLAGS) -o $@ $^
+	$(CC) $(LDFLAGS) -o $@ $(filter-out $(FLAGS_STAMP),$^)
 
 # The successor runs kmorphd from an image with no libc, so the installed
 # kmorphd is static, built with musl (the cross toolchain's libc when
@@ -64,17 +71,23 @@ endif
 $(LIBKMORPH): $(LIB_OBJS) $(FDT_OBJS)
 	$(AR) rcs $@ $^
 
-$(BUILD)/lib/fdt/%.o: lib/fdt/%.c
+$(FLAGS_STAMP): FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' "$$KMORPH_FLAGS" | cmp -s - $@ || printf '%s\n' "$$KMORPH_FLAGS" > $@
+
+FORCE:
+
+$(BUILD)/lib/fdt/%.o: lib/fdt/%.c $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) -c -o $@ $<
 
-$(BUILD)/%.o: %.c
+$(BUILD)/%.o: %.c $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
 	$(CC) $(ALL_CFLAGS) $(WARN) -MMD -MP -c -o $@ $<
 
-$(BUILD)/tests/%: tests/%.c $(KMORPHD_OBJS) $(KMORPH_OBJS) $(LIBKMORPH)
+$(BUILD)/tests/%: tests/%.c $(KMORPHD_OBJS) $(KMORPH_OBJS) $(LIBKMORPH) $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
-	$(CC) $(ALL_CFLAGS) $(WARN) -Itests -Ikmorphd -Ikmorph $(LDFLAGS) -o $@ $^
+	$(CC) $(ALL_CFLAGS) $(WARN) -Itests -Ikmorphd -Ikmorph $(LDFLAGS) -o $@ $(filter-out $(FLAGS_STAMP),$^)
 
 check: $(TEST_BINS)
 	@for t in $(TEST_BINS); do echo "== $$t"; $$t || exit 1; done
@@ -114,4 +127,4 @@ clean:
 -include $(LIB_OBJS:.o=.d) $(KMORPHD_OBJS:.o=.d) $(KMORPH_OBJS:.o=.d)
 -include $(BUILD)/kmorphd/main.d $(BUILD)/kmorph/main.d
 
-.PHONY: all check static-kmorphd install clean
+.PHONY: all check static-kmorphd install clean FORCE
