@@ -497,7 +497,10 @@ upgrade writes no dump.
    `/chosen/multikernel,iommus`: the successor's kernel switches the unit
    to tables of its own, with identity entries for its devices, and to the
    interrupt remapping it already kept in step with the host's. A function
-   left untaken or live keeps the unit the dead host's.
+   left untaken or live keeps the unit the dead host's. Unless every unit
+   is claimed, no driver is probed for the adopted devices, as their
+   interrupts would still be remapped by the dead host's tables, and the
+   takeover goes on with the devices the successor already had.
 5. **Network.** kmorphd restores the [network identity](#network-identity)
    on the adopted NICs.
 6. **CPUs and memory.** The successor computes what is takeable, the

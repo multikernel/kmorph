@@ -674,13 +674,47 @@ static void the_host_keeps_the_iommu_while_a_device_is_not_adopted(void)
 	CHECK(ops_adopt_devices(&o) < 0);
 	check_last_device_add("0000:05:00.0");
 	text = read_text(pci, "drivers_autoprobe");
-	CHECK_STREQ(text, "1");
+	CHECK_STREQ(text, "0");
 	free(text);
 	ops_free(&o);
 
 	put_rel(sysfs, "overlays/tx_1/status", "applied\n", 8);
 	remove_host_iommu();
+	put_rel(pci, "drivers_autoprobe", "1", 1);
 	put_rel(pci, "drivers_probe", "", 0);
+}
+
+/*
+ * 04:00.0 has no config space to quiesce it through, so the host's IOMMU
+ * is not claimed. A driver bound behind it would wait for interrupts that
+ * the dead host's tables do not deliver.
+ */
+static void no_driver_is_probed_behind_an_iommu_left_to_the_host(void)
+{
+	struct ops o;
+	char *text;
+
+	setup_env(NULL);
+	put_host_iommu(0xfed90000);
+	CHECK_EQ(ops_init(&o, &env), 0);
+	mkdir_rel(pci, "devices/0000:04:00.0");
+	put_live_function("0000:05:00.0");
+
+	CHECK_EQ(ops_adopt_devices(&o), 0);
+	CHECK_EQ(o.devices_adopted, 2);
+	check_last_device_add("0000:05:00.0");
+	text = read_text(pci, "drivers_probe");
+	CHECK_STREQ(text, "");
+	free(text);
+	text = read_text(pci, "drivers_autoprobe");
+	CHECK_STREQ(text, "0");
+	free(text);
+	ops_free(&o);
+
+	remove_rel(pci, "devices/0000:04:00.0");
+	remove_function("0000:05:00.0");
+	remove_host_iommu();
+	put_rel(pci, "drivers_autoprobe", "1", 1);
 }
 
 TEST_MAIN({
@@ -714,4 +748,5 @@ TEST_MAIN({
 	RUN(without_reset_drivers_bind_as_devices_join);
 	RUN(quiesced_devices_let_the_successor_claim_the_iommu);
 	RUN(the_host_keeps_the_iommu_while_a_device_is_not_adopted);
+	RUN(no_driver_is_probed_behind_an_iommu_left_to_the_host);
 })
