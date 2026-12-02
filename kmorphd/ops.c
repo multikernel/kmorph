@@ -317,7 +317,8 @@ static int claim_iommu(struct ops *o, uint64_t base)
 	return ret;
 }
 
-static void claim_iommus(struct ops *o, bool all_quiet)
+/* Whether the successor now drives every unit. */
+static bool claim_iommus(struct ops *o, bool all_quiet)
 {
 	const struct rangelist *units = &o->iommus;
 	size_t i, claimed = 0;
@@ -325,12 +326,13 @@ static void claim_iommus(struct ops *o, bool all_quiet)
 	if (!all_quiet) {
 		log_err("devices left untaken or live; %zu IOMMUs stay the dead host's",
 			units->count);
-		return;
+		return false;
 	}
 	for (i = 0; i < units->count; i++)
 		if (!claim_iommu(o, units->r[i].base))
 			claimed++;
 	log_info("claimed %zu of %zu IOMMUs", claimed, units->count);
+	return claimed == units->count;
 }
 
 /*
@@ -338,6 +340,12 @@ static void claim_iommus(struct ops *o, bool all_quiet)
  * on. The bus probes no driver while the devices join, so each driver
  * meets its device reset or quiesced rather than as the crash left it,
  * and behind IOMMUs the successor drives.
+ *
+ * Behind an IOMMU the successor does not drive, a device's interrupts are
+ * remapped by the dead host's tables and never arrive, and a driver that
+ * waits for one in its probe never returns. So unless every unit was
+ * claimed, the bus goes on probing no driver, also for a module loaded
+ * later, and the takeover goes on with the devices the successor had.
  */
 int ops_adopt_devices(struct ops *o)
 {
@@ -369,8 +377,11 @@ int ops_adopt_devices(struct ops *o)
 	}
 
 	reset_devices(o->env.pci_bus, adopted, o->devices_adopted, o->env.reset_devices, counts);
-	if (iommus)
-		claim_iommus(o, !first && !counts[DEVICE_LIVE]);
+	if (iommus && !claim_iommus(o, !first && !counts[DEVICE_LIVE])) {
+		log_err("%zu adopted devices left without a driver on %s",
+			o->devices_adopted, o->env.pci_bus);
+		goto out;
+	}
 	ret = pci_set_autoprobe(o->env.pci_bus, true);
 	if (ret)
 		log_err("drivers left held off on %s: %s", o->env.pci_bus, strerror(-ret));
