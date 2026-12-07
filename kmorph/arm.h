@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "kmorph/config.h"
+#include "kmorph/daxmounts.h"
 #include "kmorph/dt.h"
 #include "kmorph/mkfs.h"
 
@@ -34,6 +35,7 @@ struct arm_hooks {
 	const char *pool_claim_path;	/* memory kmorphd kept for the pool, if this kernel took over */
 	/* The network identity of the NICs but those in skip, as text; NULL: none is handed over. */
 	int (*net_snapshot)(const struct strlist *skip, char **text);
+	const char *mountinfo_path;	/* the mount table, for the DAXFS to keep; NULL: none is kept */
 };
 
 extern const struct arm_hooks arm_default_hooks;

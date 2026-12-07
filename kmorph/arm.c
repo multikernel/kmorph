@@ -62,6 +62,7 @@ const struct arm_hooks arm_default_hooks = {
 	.dt_cpus = DEVTREE_CPUS,
 	.pool_claim_path = POOL_CLAIM_PATH,
 	.net_snapshot = net_snapshot,
+	.mountinfo_path = MOUNTINFO_PATH,
 };
 
 static bool strlist_has(const struct strlist *l, const char *s)
@@ -563,6 +564,8 @@ static int copy_own_cmdline(const struct kmorph_config *cfg, const struct arm_ho
 		return ret;
 	for (i = 0; i < sizeof(host_only_params) / sizeof(host_only_params[0]); i++)
 		cmdline_remove(line, host_only_params[i]);
+	/* A kernel that took over still names what its predecessor had mounted */
+	cmdline_remove_if(line, daxmounts_is_word);
 	for (i = 0; i < cfg->cmdline_drop.count; i++)
 		cmdline_remove(line, cfg->cmdline_drop.items[i]);
 	return 0;
@@ -573,8 +576,33 @@ static int copy_own_cmdline(const struct kmorph_config *cfg, const struct arm_ho
  * top, replacing words of the same name, and what the root wait, the
  * console and the dump need. NULL in out: an empty command line.
  */
+static bool cmdline_has_word(const struct cmdline *line, const char *word)
+{
+	size_t i;
+
+	for (i = 0; i < line->count; i++)
+		if (!strcmp(line->words[i], word))
+			return true;
+	return false;
+}
+
+/* kmorphd keeps the regions these words name, and kmorph mount mounts them again. */
+static int add_daxfs(struct cmdline *line, const struct daxmounts *dax)
+{
+	char word[sizeof(dax->m[0].options) + sizeof(dax->m[0].target) + 64];
+	size_t i;
+	int ret = 0;
+
+	for (i = 0; i < dax->count && !ret; i++) {
+		ret = daxmounts_word(&dax->m[i], word, sizeof(word));
+		if (!ret && !cmdline_has_word(line, word))
+			ret = cmdline_append(line, word);
+	}
+	return ret;
+}
+
 static int successor_cmdline(const struct kmorph_config *cfg, const struct arm_hooks *h,
-			     const char *earlycon, char **out)
+			     const char *earlycon, const struct daxmounts *dax, char **out)
 {
 	struct cmdline line, mine = { 0 };
 	size_t i;
@@ -599,6 +627,8 @@ static int successor_cmdline(const struct kmorph_config *cfg, const struct arm_h
 		ret = cmdline_add(&line, "console=tty0");
 	if (!ret && cfg->dump)
 		ret = cmdline_add(&line, DUMP_CMDLINE_PARAM);
+	if (!ret)
+		ret = add_daxfs(&line, dax);
 	*out = NULL;
 	if (!ret && line.count && !(*out = cmdline_join(&line)))
 		ret = -ENOMEM;
@@ -710,7 +740,7 @@ out:
 }
 
 static int load_and_exec(const struct kmorph_config *cfg, const struct arm_hooks *h, int id,
-			 int initrd_fd, const char *earlycon)
+			 int initrd_fd, const char *earlycon, const struct daxmounts *dax)
 {
 	int kernel_fd, mk_fd, ret;
 	char *cmdline;
@@ -721,7 +751,7 @@ static int load_and_exec(const struct kmorph_config *cfg, const struct arm_hooks
 		return kernel_fd;
 	}
 
-	ret = successor_cmdline(cfg, h, earlycon, &cmdline);
+	ret = successor_cmdline(cfg, h, earlycon, dax, &cmdline);
 	if (ret) {
 		close(kernel_fd);
 		log_err("cannot build the successor's command line: %s", strerror(-ret));
@@ -789,9 +819,81 @@ static int resolve_devices(const struct kmorph_config *cfg, const struct arm_hoo
 	return 0;
 }
 
+static bool overlaps(const struct rangeset *s, const struct daxmount *m)
+{
+	size_t i;
+
+	for (i = 0; i < s->count; i++)
+		if (m->phys < s->r[i].base + s->r[i].size && s->r[i].base < m->phys + m->size)
+			return true;
+	return false;
+}
+
+/*
+ * The successor adopts no region it is told of, so one that lies in this
+ * kernel's RAM is kept, at the price of that RAM for every generation
+ * from here on. Memory is adopted in whole granules, so a region off
+ * their bounds takes the RAM beside it along.
+ */
+static void warn_of_ram(const struct daxmount *m, const struct rangeset *ram, uint64_t granule)
+{
+	if (!overlaps(ram, m))
+		return;
+	log_warn("daxfs: %s at 0x%" PRIx64 " lies in this kernel's RAM; it is kept, and the "
+		 "machine has %" PRIu64 " MB less RAM from the takeover on",
+		 m->target, m->phys, m->size >> 20);
+	if (granule && (m->phys % granule || m->size % granule))
+		log_warn("daxfs: %s is not aligned to the %" PRIu64 " MB memory granule; RAM "
+			 "beside it stays unadopted", m->target, granule >> 20);
+}
+
+/* The DAXFS mounts the successor can be told of, with a word on why another is not kept. */
+static int collect_daxfs(const struct mkfs *fs, const struct arm_hooks *h, struct daxmounts *dax)
+{
+	static struct daxmounts found, unaddressed;
+	struct rangeset ram = RANGESET_INIT;
+	uint64_t granule = 0;
+	char word[8];
+	size_t i;
+	int ret;
+
+	memset(dax, 0, sizeof(*dax));
+	if (!h->mountinfo_path)
+		return 0;
+	ret = daxmounts_read(h->mountinfo_path, h->iomem_path, &found, &unaddressed);
+	if (ret) {
+		log_err("daxfs: cannot list the mounts in %s: %s", h->mountinfo_path,
+			strerror(-ret));
+		return ret;
+	}
+	for (i = 0; i < unaddressed.count; i++)
+		log_warn("daxfs: %s is not kept: its memory region cannot be told from its mount",
+			 unaddressed.m[i].target);
+	if (!found.count)
+		return 0;
+	if (iomem_system_ram(h->iomem_path, &ram))
+		rangeset_free(&ram);
+	if (memory_granule(fs, h->block_size_path, &granule))
+		granule = 0;
+	for (i = 0; i < found.count; i++) {
+		if (daxmounts_word(&found.m[i], word, sizeof(word)) == -EINVAL) {
+			log_warn("daxfs: %s is not kept: its mount point cannot be written on a "
+				 "command line", found.m[i].target);
+			continue;
+		}
+		warn_of_ram(&found.m[i], &ram, granule);
+		dax->m[dax->count++] = found.m[i];
+	}
+	rangeset_free(&ram);
+	if (dax->count)
+		log_info("daxfs: %zu mounts named on the successor's command line", dax->count);
+	return 0;
+}
+
 int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs *fs,
 	    const struct arm_hooks *h)
 {
+	static struct daxmounts dax;
 	struct kmorph_config resolved;
 	struct cpulist machine, cpus = { NULL, 0 };
 	struct screen screen, *shown = NULL;
@@ -834,6 +936,9 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 	ret = ensure_pool(cfg, &machine, fs, h);
 	if (ret)
 		goto out;
+	ret = collect_daxfs(fs, h, &dax);
+	if (ret)
+		goto out;
 	initrd_fd = successor_initrd(cfg, h);
 	if (initrd_fd < 0) {
 		ret = initrd_fd;
@@ -849,7 +954,7 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 	}
 	log_info("instance %s created with id %u", name, id);
 
-	ret = load_and_exec(cfg, h, id, initrd_fd, earlycon);
+	ret = load_and_exec(cfg, h, id, initrd_fd, earlycon, &dax);
 	if (ret) {
 		log_err("successor left in place; run 'kmorph disarm' to remove it");
 		goto out;
