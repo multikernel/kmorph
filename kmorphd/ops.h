@@ -31,6 +31,7 @@ struct ops_env {
 	const char *net_restored_path;	/* lists the interfaces put back, for the network manager */
 	uint64_t next_memory;		/* the memory of a successor armed from here; 0: none */
 	const char *pool_claim_path;	/* where the memory kept for its pool is recorded */
+	const char *cmdline_path;	/* this kernel's command line, for the DAXFS regions; NULL: none */
 };
 
 struct ops {
@@ -44,6 +45,7 @@ struct ops {
 	struct rangeset adoptable;	/* takeable memory the kernel can hot-add */
 	struct rangeset preserved;	/* adoptable memory left unclaimed for now */
 	struct range pool_claim;	/* takeable memory kept for the next pool */
+	struct rangeset daxfs;		/* regions of the DAXFS to mount again, never adopted */
 	const char **foreign;		/* PCI ids of the predecessor's devices */
 	size_t foreign_count;
 	bool devices_tried;

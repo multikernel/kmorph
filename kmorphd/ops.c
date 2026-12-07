@@ -6,6 +6,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "kmorph/daxmounts.h"
 #include "kmorph/dt.h"
 #include "kmorph/dump.h"
 #include "kmorph/file.h"
@@ -39,6 +40,31 @@ static int list_foreign(struct ops *o)
 	return 0;
 }
 
+/* Without them every region is adopted as it lies, so a line that cannot be read is fatal. */
+static int read_daxfs(struct ops *o)
+{
+	static struct daxmounts named;
+	char *cmdline;
+	int ret;
+
+	if (!o->env.cmdline_path)
+		return 0;
+	ret = file_read_string(o->env.cmdline_path, &cmdline);
+	if (!ret) {
+		ret = daxmounts_from_cmdline(cmdline, &named);
+		free(cmdline);
+	}
+	if (!ret)
+		ret = daxmounts_regions(&named, &o->daxfs);
+	if (ret)
+		log_err("cannot read the DAXFS regions from %s: %s", o->env.cmdline_path,
+			strerror(-ret));
+	else if (o->daxfs.count)
+		log_info("%zu DAXFS to keep, %llu MB", named.count,
+			 (unsigned long long)rangeset_total(&o->daxfs) >> 20);
+	return ret;
+}
+
 int ops_init(struct ops *o, const struct ops_env *env)
 {
 	char path[PATH_MAX];
@@ -65,6 +91,8 @@ int ops_init(struct ops *o, const struct ops_env *env)
 	ret = list_foreign(o);
 	if (!ret)
 		ret = devtree_read_iommus(env->devtree_root, &o->iommus);
+	if (!ret)
+		ret = read_daxfs(o);
 	if (ret) {
 		ops_free(o);
 		return ret;
@@ -82,6 +110,7 @@ void ops_free(struct ops *o)
 	rangelist_free(&o->iommus);
 	rangeset_free(&o->preserved);
 	rangeset_free(&o->adoptable);
+	rangeset_free(&o->daxfs);
 	takeable_free(&o->takeable);
 	cpulist_free(&o->faulty_cpus);
 	host_tree_free(&o->host);
@@ -182,6 +211,13 @@ static int plan_adoption(struct ops *o)
 	if (!ret)
 		ret = takeable_compute(&o->host, &own_ram, &o->self.reserved,
 				       &o->self.own_cpus, &o->faulty_cpus, &o->takeable);
+	/*
+	 * A region in what the predecessor counted as RAM would be hot-added
+	 * as free memory with its files in it. Out of the takeable memory,
+	 * it is out of the dump as well.
+	 */
+	if (!ret && o->daxfs.count)
+		ret = rangeset_subtract_set(&o->takeable.memory, &o->daxfs);
 	rangeset_free(&own_ram);
 	if (ret) {
 		log_err("cannot compute the takeable resources: %s", strerror(-ret));

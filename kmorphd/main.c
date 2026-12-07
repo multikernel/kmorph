@@ -439,6 +439,7 @@ static int daemon_setup(struct daemon *d)
 		.net_restored_path = STATE_DIR "/network-restored",
 		.next_memory = d->cfg.memory,
 		.pool_claim_path = POOL_CLAIM_PATH,
+		.cmdline_path = "/proc/cmdline",
 	};
 	int ret;
 
