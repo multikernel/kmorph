@@ -11,7 +11,7 @@
 
 static char root[] = "/tmp/kmorph-test-ops-XXXXXX";
 static char devtree[512], sysfs[512], iomem[512], mem[512], dumpfile[512], blocksize[512];
-static char poolclaim[512];
+static char poolclaim[512], cmdline[512];
 static char pci[512];
 static int fenced_ids[8], fenced_count;
 
@@ -334,6 +334,31 @@ static void the_next_pool_is_kept_out_of_the_adopted_memory(void)
 	unlink(poolclaim);
 	env.next_memory = 0;
 	env.pool_claim_path = NULL;
+}
+
+static void daxfs_regions_stay_out_of_the_adopted_memory(void)
+{
+	static const char line[] =
+		"root=/dev/vda2 kmorph.daxfs=/a:rw,phys=0x140000,size=0x20000 "
+		"kmorph.daxfs=/b:rw,phys=0x400000,size=4096\n";
+	struct ops o;
+
+	setup_env(NULL);
+	put(cmdline, line, sizeof(line) - 1);
+	env.cmdline_path = cmdline;
+	CHECK_EQ(ops_init(&o, &env), 0);
+	CHECK_EQ(o.daxfs.count, 2);
+	CHECK_EQ(ops_adopt(&o), 0);
+	CHECK_EQ(o.takeable.memory.count, 4);
+	CHECK(!rangeset_contains(&o.takeable.memory, 0x140000, 0x1000));
+	CHECK(!rangeset_contains(&o.adoptable, 0x15f000, 0x1000));
+	CHECK(rangeset_contains(&o.adoptable, 0x100000, 0x40000));
+	CHECK(rangeset_contains(&o.adoptable, 0x160000, 0xa0000));
+	ops_free(&o);
+
+	env.cmdline_path = "/nonexistent";
+	CHECK(ops_init(&o, &env) < 0);
+	env.cmdline_path = NULL;
 }
 
 static void adopt_without_dump_takes_everything(void)
@@ -729,6 +754,7 @@ TEST_MAIN({
 	snprintf(dumpfile, sizeof(dumpfile), "%s/dump", root);
 	snprintf(blocksize, sizeof(blocksize), "%s/block_size_bytes", root);
 	snprintf(poolclaim, sizeof(poolclaim), "%s/pool-memory", root);
+	snprintf(cmdline, sizeof(cmdline), "%s/cmdline", root);
 	snprintf(pci, sizeof(pci), "%s/pci", root);
 	populate();
 	RUN(init_reads_identity_and_host_tree);
@@ -737,6 +763,7 @@ TEST_MAIN({
 	RUN(adopt_computes_takeable_and_aligns_to_blocks);
 	RUN(adopt_aligns_to_the_memory_granule);
 	RUN(adopt_without_dump_takes_everything);
+	RUN(daxfs_regions_stay_out_of_the_adopted_memory);
 	RUN(the_next_pool_is_kept_out_of_the_adopted_memory);
 	RUN(adopt_with_dump_keeps_memory_until_reaped);
 	RUN(failed_dump_keeps_the_memory_unclaimed);
