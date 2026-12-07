@@ -18,7 +18,7 @@ static char sysfs[] = "/tmp/kmorph-test-arm-XXXXXX";
 static char pci_root[600], block_size[600], madt_path[600], iomem_path[600], dt_cpus[600];
 static char vmcoreinfo_path[600], cpu_root[600], kcore_path[600];
 static char image_path[600], login_path[600], class_root[600], usb_root[600];
-static char own_host_tree[600], own_cmdline[600];
+static char own_host_tree[600], own_cmdline[600], mountinfo_path[600];
 
 struct calls {
 	char seq[32];
@@ -275,6 +275,43 @@ static void arm_creates_loads_and_execs(void)
 	res = fdt_subnode_offset(dtbo, op, "resources");
 	CHECK_EQ(fdt_test_get_u64(dtbo, res, "memory-bytes", 0), 4ULL << 30);
 	free(dtbo);
+	config_free(&cfg);
+}
+
+/*
+ * One DAXFS by address, one from a heap buffer, one from a dma-buf no
+ * buffer answers for, one whose mount point has a blank in it; and on this
+ * kernel's own command line the word for a mount that is gone.
+ */
+static void arm_names_the_daxfs_mounts_on_the_successors_command_line(void)
+{
+	static const char mounts[] =
+		"22 1 252:2 / / rw,relatime shared:1 - xfs /dev/vda2 rw,attr2\n"
+		"30 22 0:50 / /var/lib/store rw,relatime - daxfs none "
+		"rw,phys=0x80000000,size=1073741824,overlay\n"
+		"31 22 0:51 / /mnt/heap ro - daxfs none rw,source=dmabuf,size=67108864\n"
+		"32 22 0:52 / /mnt/lost rw - daxfs none rw,source=dmabuf,size=4096\n"
+		"33 22 0:53 / /mnt/my\\040files rw - daxfs none rw,phys=0x90000000,size=4096\n";
+	static const char iomem[] =
+		"00100000-7ffdbfff : System RAM\n"
+		"100000000-2ffffffff : Multikernel Memory Pool\n"
+		"  100042000-104041fff : daxfs\n";
+	static const char own[] =
+		"ro kmorph.daxfs=/gone:rw,phys=0x1000,size=4096 "
+		"systemd.mount-extra=/dev/sdb1:/data:ext4\n";
+	struct mkfs fs = { sysfs };
+	struct arm_hooks h = hooks;
+
+	setup();
+	h.mountinfo_path = mountinfo_path;
+	CHECK_EQ(file_write(mountinfo_path, mounts, sizeof(mounts) - 1), 0);
+	CHECK_EQ(file_write(iomem_path, iomem, sizeof(iomem) - 1), 0);
+	CHECK_EQ(file_write(own_cmdline, own, sizeof(own) - 1), 0);
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &h), 0);
+	CHECK_STREQ(calls.cmdline, "ro systemd.mount-extra=/dev/sdb1:/data:ext4 quiet "
+		    "kmorph.daxfs=/var/lib/store:rw,phys=0x80000000,size=1073741824 "
+		    "kmorph.daxfs=/mnt/heap:ro,phys=0x100042000,size=67108864");
+	unlink(own_cmdline);
 	config_free(&cfg);
 }
 
@@ -1290,9 +1327,11 @@ TEST_MAIN({
 	snprintf(own_host_tree, sizeof(own_host_tree), "%s/host-tree", sysfs);
 	snprintf(own_cmdline, sizeof(own_cmdline), "%s/cmdline", sysfs);
 	snprintf(dt_cpus, sizeof(dt_cpus), "%s/dtcpus", sysfs);
+	snprintf(mountinfo_path, sizeof(mountinfo_path), "%s/mountinfo", sysfs);
 	mkdir(cpu_root, 0755);
 	CHECK_EQ(file_write(block_size, "8000000\n", 8), 0);
 	RUN(arm_creates_loads_and_execs);
+	RUN(arm_names_the_daxfs_mounts_on_the_successors_command_line);
 	RUN(dump_config_relaxes_the_successors_devmem);
 	RUN(arm_passes_devices_to_the_instance);
 	RUN(arm_hands_over_a_host_tree_from_firmware_and_sysfs);
