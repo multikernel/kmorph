@@ -42,6 +42,7 @@ directly and needs no other tool.
 - [Commands](#commands)
 - [Standby services](#standby-services)
 - [Network identity](#network-identity)
+- [Files that outlive the kernel](#files-that-outlive-the-kernel)
 - [Successor console](#successor-console)
 - [Crash dumps](#crash-dumps)
 - [What happens at a takeover](#what-happens-at-a-takeover)
@@ -204,7 +205,7 @@ else has a default. `kmorph.conf.example` lists every key.
 | `memory` | | Memory for the successor, e.g. `128MB`, `4GB`. |
 | `kernel` | | Kernel image: an ELF vmlinux, or a bzImage from which the vmlinux is extracted; an Image on arm64. |
 | `initrd` | | An image of the operator's own, loaded as it is in place of the one kmorph builds. See [The successor image](#the-successor-image). |
-| `cmdline` | | Parameters for the successor on top of this kernel's own command line, which kmorph copies less the parameters about this kernel's own resources and boot: `BOOT_IMAGE`, `initrd`, `crashkernel`, `mem`, `memmap`, `cma`, `kernelcore`, `movablecore`, the hugepage sizes and counts, the CPU lists such as `isolcpus` and `nohz_full`, `maxcpus`, `nr_cpus`, `possible_cpus`, the consoles and `resume`. A parameter here replaces the copied ones of the same name. With `root` in the result, kmorph adds `rd.retry`, `rd.timeout` and `rootdelay` values that keep the initramfs waiting for the root disk until the takeover; with `console` set, an earlycon for it, see [Successor console](#successor-console); with `dump` set, `iomem=relaxed`. `kmorph arm` prints the result. |
+| `cmdline` | | Parameters for the successor on top of this kernel's own command line, which kmorph copies less the parameters about this kernel's own resources and boot: `BOOT_IMAGE`, `initrd`, `crashkernel`, `mem`, `memmap`, `cma`, `kernelcore`, `movablecore`, the hugepage sizes and counts, the CPU lists such as `isolcpus` and `nohz_full`, `maxcpus`, `nr_cpus`, `possible_cpus`, the consoles and `resume`. A parameter here replaces the copied ones of the same name. With `root` in the result, kmorph adds `rd.retry`, `rd.timeout` and `rootdelay` values that keep the initramfs waiting for the root disk until the takeover; with `console` set, an earlycon for it, see [Successor console](#successor-console); with `dump` set, `iomem=relaxed`; for every DAXFS it keeps, a `kmorph.daxfs` word, see [Files that outlive the kernel](#files-that-outlive-the-kernel). `kmorph arm` prints the result. |
 | `cmdline_drop` | | Further parameter names left out of the copy, comma separated. `*` copies nothing, so that `cmdline` is the whole command line. |
 | `devices` | | Devices handed to the successor, comma separated, as PCI addresses (`0000:09:00.0`) or as the names sysfs knows them by: a network interface (`enp61s0f1`), a block device (`nvme0n1`), a framebuffer (`fb0`), a USB bus (`usb1`). A name resolves to the PCI function behind it. The successor owns these from boot, a NIC to be reachable while armed for instance; it adopts every other device at the takeover. |
 | `modules` | | Kernel modules the distro image builders add to the successor image, comma separated: the vsock transport when it is a module, drivers for devices in `devices`. Ignored with `initrd`, whose image carries its own. |
@@ -386,6 +387,69 @@ host, runs before it only when kmorphd restored interfaces
 A physical NIC still renegotiates its link after the reset that
 `reset_devices` gives it, which can take a second or more.
 
+## Files that outlive the kernel
+
+A takeover restarts user space, and what a program kept in memory goes with
+the kernel that held it: anonymous memory, the page cache, a tmpfs. A file
+in [DAXFS](https://github.com/multikernel/daxfs) does not. DAXFS keeps a
+whole filesystem, names, sizes and data, inside one region of physical
+memory, in a format any kernel that maps the region reads the same way. It
+is the same filesystem to the successor as it was to the predecessor, with
+nothing copied and nothing to rebuild. kmorph makes sure the region is
+still there and has it mounted again; what the files are, a cache, a
+dataset or a guest's memory, is the operator's business.
+
+The region has to be outside the kernel's RAM. The multikernel heap hands
+out such memory from the pool. A pool that `kmorph arm` creates holds what
+the successor needs and no more, so create the pool with room for the
+filesystem before the first arm; kmorph uses a pool that exists. Then:
+
+```
+# mkdaxfs -E -H /dev/dma_heap/multikernel -s 16G -m /var/lib/store
+# systemctl enable kmorph-mount
+# systemctl restart kmorph                    # arm again, now with the mount
+```
+
+A DAXFS mounted with `phys=` on a range reserved at boot is kept the same
+way and needs no room in the pool.
+
+`kmorph arm` reads the mount table and names every DAXFS it can keep on the
+successor's command line, one word each:
+
+```
+kmorph.daxfs=/var/lib/store:rw,phys=0xfb9042000,size=17179869184
+```
+
+The command line is fixed when the successor is armed, so a DAXFS mounted
+later is kept only from the next `kmorph arm` on.
+
+At a takeover, on a crash as on an upgrade:
+
+- kmorphd adopts none of the regions named on its command line, whatever
+  the predecessor's memory map says, and writes none of them to the dump.
+- `kmorph-mount.service`, on the disk's root and before the local
+  filesystems are up, mounts each filesystem at its old mount point. One that is mounted already is left alone.
+- the successor's mount shows the same address, so the next `kmorph arm`
+  names it again, generation after generation. A filesystem unmounted in
+  between is not named again.
+
+A program that wants its state back opens the same path. It has to bring
+the file to a state worth finding first: before an upgrade it has the time,
+after a crash the file is as the crash left it.
+
+`kmorph arm` warns of every DAXFS it does not keep, and of one that costs
+RAM:
+
+- one mounted from a dma-buf whose address the mount table does not show:
+  a buffer scattered over memory, or a daxfs too old to show it. Such a
+  mount is still kept when it is the only one of its size and a single
+  buffer of the multikernel heap has that size;
+- one whose mount point contains a blank, a colon, a quote or a backslash,
+  which does not fit in a command line word;
+- one whose region lies in the predecessor's RAM: it is kept, but the
+  machine has that much less RAM from the takeover on, and more if the
+  region is not aligned to the memory granule.
+
 ## Successor console
 
 When `console` names a serial line, `kmorph arm` reads the UART behind it
@@ -504,7 +568,8 @@ upgrade writes no dump.
 5. **Network.** kmorphd restores the [network identity](#network-identity)
    on the adopted NICs.
 6. **CPUs and memory.** The successor computes what is takeable, the
-   machine's RAM minus its own minus the kernel's control regions, and
+   machine's RAM minus its own minus the kernel's control regions minus
+   the [DAXFS regions it is to keep](#files-that-outlive-the-kernel), and
    every CPU it does not own, and claims it in one transaction. Fenced CPUs
    are woken; memory is hot-added in units of the `memory-granule` the
    kernel publishes in its multikernel device tree, 4 MB on x86, or in
