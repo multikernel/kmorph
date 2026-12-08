@@ -97,12 +97,12 @@ exec_paths() {
 	local prop
 
 	for prop in ExecStartPre ExecStart ExecStartPost ExecReload ExecStop; do
-		systemctl show -P "$prop" "$1" | grep -o 'path=[^ ;]*' | cut -d= -f2
+		systemctl show --value -p "$prop" "$1" | grep -o 'path=[^ ;]*' | cut -d= -f2
 	done
 }
 
 env_files() {
-	systemctl show -P EnvironmentFiles "$1" | sed 's/ (ignore_errors=[a-z]*)$//'
+	systemctl show --value -p EnvironmentFiles "$1" | sed 's/ (ignore_errors=[a-z]*)$//'
 }
 
 # Everything the packages of the unit and its main program ship: config,
@@ -110,13 +110,13 @@ env_files() {
 package_files() {
 	local main
 
-	main=$(systemctl show -P ExecStart "$1" | grep -o 'path=[^ ;]*' | head -1 | cut -d= -f2)
+	main=$(systemctl show --value -p ExecStart "$1" | grep -o 'path=[^ ;]*' | head -1 | cut -d= -f2)
 	{
 		if command -v rpm >/dev/null; then
-			rpm -qf --qf '%{NAME}\n' "$(systemctl show -P FragmentPath "$1")" $main 2>/dev/null |
+			rpm -qf --qf '%{NAME}\n' "$(systemctl show --value -p FragmentPath "$1")" $main 2>/dev/null |
 				grep -v ' ' | sort -u | xargs -r rpm -ql
 		elif command -v dpkg >/dev/null; then
-			dpkg -S "$(systemctl show -P FragmentPath "$1")" $main 2>/dev/null |
+			dpkg -S "$(systemctl show --value -p FragmentPath "$1")" $main 2>/dev/null |
 				cut -d: -f1 | sort -u | xargs -r dpkg -L
 		fi
 	} | grep -v -e '^/usr/share/doc/' -e '^/usr/share/man/' -e '^/usr/share/licenses/'
@@ -126,11 +126,11 @@ mount_namespaced() {
 	local prop
 
 	for prop in PrivateTmp PrivateDevices ProtectHome ProtectSystem PrivateMounts; do
-		case "$(systemctl show -P "$prop" "$1")" in
+		case "$(systemctl show --value -p "$prop" "$1")" in
 		yes|true|read-only|full|strict|tmpfs) return 0 ;;
 		esac
 	done
-	[ -n "$(systemctl show -P RootDirectory "$1")$(systemctl show -P RootImage "$1")" ]
+	[ -n "$(systemctl show --value -p RootDirectory "$1")$(systemctl show --value -p RootImage "$1")" ]
 }
 
 build_standby() {
@@ -200,7 +200,8 @@ build_standby() {
 	done
 
 	mkdir "$tmp/initrd"
-	mkfs.erofs --quiet -zlz4hc "$tmp/initrd/standby.erofs" "$staging" || return 1
+	# -d0 silences the messages but not the progress lines of a newer mkfs.erofs
+	mkfs.erofs -d0 -zlz4hc "$tmp/initrd/standby.erofs" "$staging" >/dev/null || return 1
 	cp "$KMORPHD" "$tmp/initrd/init"
 	(cd "$tmp/initrd" && printf '%s\n' init standby.erofs | cpio -o -H newc --quiet) > "$IMAGE.tmp" ||
 		return 1

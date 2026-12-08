@@ -8,7 +8,13 @@ check() {
 }
 
 depends() {
-	echo systemd systemd-journald systemd-udevd systemd-sysctl systemd-tmpfiles udev-rules
+	local m
+
+	echo systemd udev-rules
+	# An older dracut has these inside its systemd module
+	for m in systemd-journald systemd-udevd systemd-sysctl systemd-tmpfiles; do
+		compgen -G "$dracutbasedir/modules.d/[0-9][0-9]$m" >/dev/null && echo "$m"
+	done
 }
 
 install() {
