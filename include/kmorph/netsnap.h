@@ -74,8 +74,8 @@ int netsnap_collect(const char *class_net, const struct strlist *skip, struct ne
 int netsnap_text(const struct strlist *skip, char *buf, size_t len);
 
 struct netsnap_env {
-	/* The interface on a PCI function once its driver created it; 0 or -errno. */
-	int (*find)(const char *pci, char *name, size_t len, int *ifindex);
+	/* The interface on a PCI function, waiting wait_ms for its driver to create it; 0 or -errno. */
+	int (*find)(const char *pci, unsigned int wait_ms, char *name, size_t len, int *ifindex);
 	int (*talk)(void *ctx, struct rtnl_req *r);
 	time_t (*now)(void);
 	void *ctx;
