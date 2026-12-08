@@ -17,6 +17,7 @@ void cmdline_free(struct cmdline *c);
 /* name may be a whole word, of which only the name counts. */
 bool cmdline_has(const struct cmdline *c, const char *name);
 void cmdline_remove(struct cmdline *c, const char *name);
+void cmdline_remove_if(struct cmdline *c, bool (*match)(const char *word));
 int cmdline_append(struct cmdline *c, const char *word);
 /* Appends word unless a word of the same name is there. */
 int cmdline_add(struct cmdline *c, const char *word);

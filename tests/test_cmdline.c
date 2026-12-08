@@ -52,8 +52,27 @@ static void add_keeps_a_word_already_named(void)
 	cmdline_free(&c);
 }
 
+static bool is_console(const char *word)
+{
+	return !strncmp(word, "console=tty", 11) && word[11] != 'A';
+}
+
+static void words_are_removed_by_what_they_say(void)
+{
+	struct cmdline c;
+	char *s;
+
+	CHECK_EQ(cmdline_split("console=tty0 quiet console=ttyAMA0 console=ttyS1", &c), 0);
+	cmdline_remove_if(&c, is_console);
+	s = cmdline_join(&c);
+	CHECK_STREQ(s, "quiet console=ttyAMA0");
+	free(s);
+	cmdline_free(&c);
+}
+
 TEST_MAIN({
 	RUN(words_split_at_blanks_outside_quotes);
 	RUN(names_match_whole_and_before_the_equals);
 	RUN(add_keeps_a_word_already_named);
+	RUN(words_are_removed_by_what_they_say);
 })

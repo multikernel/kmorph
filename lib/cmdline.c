@@ -93,6 +93,19 @@ void cmdline_remove(struct cmdline *c, const char *name)
 	c->count = kept;
 }
 
+void cmdline_remove_if(struct cmdline *c, bool (*match)(const char *word))
+{
+	size_t i, kept = 0;
+
+	for (i = 0; i < c->count; i++) {
+		if (match(c->words[i]))
+			free(c->words[i]);
+		else
+			c->words[kept++] = c->words[i];
+	}
+	c->count = kept;
+}
+
 int cmdline_add(struct cmdline *c, const char *word)
 {
 	size_t n = strcspn(word, "=");

@@ -65,3 +65,29 @@ int iomem_system_ram(const char *path, struct rangeset *ram)
 	free(text);
 	return ret;
 }
+
+int iomem_named(const char *path, const char *name, struct rangelist *out)
+{
+	char *text, *line, *next;
+	int ret;
+
+	ret = file_read_string(path, &text);
+	if (ret)
+		return ret;
+
+	for (line = text; line && !ret; line = next) {
+		uint64_t start, end;
+		const char *found;
+
+		next = strchr(line, '\n');
+		if (next)
+			*next++ = '\0';
+		if (iomem_parse_line(line, &start, &end, &found))
+			continue;
+		if (!strcmp(found, name))
+			ret = rangelist_add(out, start, end - start + 1);
+	}
+
+	free(text);
+	return ret;
+}

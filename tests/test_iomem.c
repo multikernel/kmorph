@@ -51,7 +51,34 @@ static void missing_file_is_an_error(void)
 	CHECK(iomem_system_ram("/nonexistent/iomem", &ram) < 0);
 }
 
+/* Two buffers side by side are two buffers, not one of twice the size */
+static void named_resources_are_kept_apart(void)
+{
+	static const char text[] =
+		"80000000-8fffffff : Multikernel Memory Pool\n"
+		"  80000000-80041fff : Multikernel Park Table\n"
+		"  80042000-84041fff : daxfs\n"
+		"  84042000-88041fff : daxfs\n"
+		"90000000-97ffffff : System RAM\n";
+	char path[] = "/tmp/kmorph-test-iomem-XXXXXX";
+	struct rangelist l = RANGELIST_INIT;
+	int fd = mkstemp(path);
+
+	CHECK(fd >= 0);
+	close(fd);
+	CHECK_EQ(file_write(path, text, sizeof(text) - 1), 0);
+	CHECK_EQ(iomem_named(path, "daxfs", &l), 0);
+	CHECK_EQ(l.count, 2);
+	CHECK_EQ(l.r[0].base, 0x80042000);
+	CHECK_EQ(l.r[0].size, 64 << 20);
+	CHECK_EQ(l.r[1].base, 0x84042000);
+	rangelist_free(&l);
+	CHECK(iomem_named("/nonexistent", "daxfs", &l) < 0);
+	unlink(path);
+}
+
 TEST_MAIN({
 	RUN(collects_system_ram_only);
 	RUN(missing_file_is_an_error);
+	RUN(named_resources_are_kept_apart);
 })
