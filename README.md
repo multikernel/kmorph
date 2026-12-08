@@ -190,6 +190,21 @@ predecessor stays the machine's kernel.
 
 The successor's `kmorph status` then reports `predecessor=handed-over`.
 
+`kmorph-upgrade.service` runs the same command, and `systemctl start
+kmorph-upgrade` is the way to upgrade when something has to be put in
+order while the predecessor still runs. The unit itself has journald close
+its journal first, which the successor's journald otherwise finds unclean.
+A drop-in adds a step of the operator's own, and one that fails stops the
+upgrade:
+
+```
+# /etc/systemd/system/kmorph-upgrade.service.d/store.conf
+[Service]
+ExecStartPre=/usr/local/bin/quiesce-store
+```
+
+`kmorph upgrade` run by hand skips all of them.
+
 ## Configuration
 
 The file is `/etc/kmorph/kmorph.conf`, `key = value`, one per line, `#`

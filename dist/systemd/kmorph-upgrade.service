@@ -1,0 +1,10 @@
+[Unit]
+Description=Hand the machine over to the armed kmorph successor
+
+[Service]
+Type=oneshot
+# The successor's journald takes its time over a journal left open; this
+# one logs to /run from here on, and goes back if the handover fails.
+ExecStartPre=-/usr/bin/journalctl --relinquish-var
+ExecStart=/usr/bin/kmorph upgrade
+ExecStopPost=-/usr/bin/journalctl --flush
