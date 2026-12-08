@@ -478,7 +478,8 @@ static int netdev_on(const char *pci, char *name, size_t len)
  * The driver binds as the device is adopted, but may create its interface a little later.
  * A function that is not on the bus was never adopted, and no interface will come for it.
  */
-static int find_netdev(const char *pci, char *name, size_t len, int *ifindex)
+static int find_netdev(const char *pci, unsigned int wait_ms, char *name, size_t len,
+		       int *ifindex)
 {
 	char dev[PATH_MAX];
 	unsigned int waited;
@@ -486,14 +487,14 @@ static int find_netdev(const char *pci, char *name, size_t len, int *ifindex)
 	snprintf(dev, sizeof(dev), PCI_SYSFS_ROOT "/%s", pci);
 	if (access(dev, F_OK))
 		return -ENODEV;
-	for (waited = 0; waited <= FIND_TIMEOUT_MS; waited += FIND_POLL_MS) {
+	for (waited = 0; waited <= wait_ms; waited += FIND_POLL_MS) {
 		if (!netdev_on(pci, name, len)) {
 			*ifindex = if_nametoindex(name);
 			return *ifindex ? 0 : -errno;
 		}
 		sleep_ms(FIND_POLL_MS);
 	}
-	return -ETIMEDOUT;
+	return wait_ms ? -ETIMEDOUT : -ENOENT;
 }
 
 static int default_talk(void *ctx, struct rtnl_req *r)
@@ -636,7 +637,12 @@ int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *
 
 		if (restored)
 			restored[i] = false;
-		ret = env->find(l->pci, cur, sizeof(cur), &ifindex);
+		/*
+		 * The rest of the takeover waits behind this, and a link that carried
+		 * nothing is not worth it: a USB adapter takes seconds to come back.
+		 */
+		ret = env->find(l->pci, l->naddrs || l->nroutes ? FIND_TIMEOUT_MS : 0, cur,
+				sizeof(cur), &ifindex);
 		if (ret) {
 			log_warn("network: no interface on %s for %s: %s", l->pci, l->name,
 				 strerror(-ret));

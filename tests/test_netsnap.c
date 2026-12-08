@@ -56,8 +56,12 @@ static char trace[2048];
 static int missing_pci;
 static time_t clock_now = 1000000000;
 
-static int fake_find(const char *pci, char *name, size_t len, int *ifindex)
+static unsigned int find_waits[8], finds;
+
+static int fake_find(const char *pci, unsigned int wait_ms, char *name, size_t len, int *ifindex)
 {
+	if (finds < 8)
+		find_waits[finds++] = wait_ms;
 	if (missing_pci && !strcmp(pci, "0000:02:00.0"))
 		return -ETIMEDOUT;
 	snprintf(name, len, "eth%c", pci[6]);
@@ -147,6 +151,19 @@ static void a_nic_that_never_appears_is_skipped(void)
 	CHECK(!restored[1]);
 }
 
+static void only_a_link_that_carried_something_is_waited_for(void)
+{
+	static struct netsnap s;
+
+	CHECK_EQ(netsnap_parse(snapshot, &s), 0);
+	missing_pci = 0;
+	finds = 0;
+	netsnap_apply(&env, &s, NULL);
+	CHECK_EQ(finds, 2);
+	CHECK(find_waits[0] > 0);
+	CHECK_EQ(find_waits[1], 0);
+}
+
 static void a_lease_keeps_only_what_is_left_of_it(void)
 {
 	static struct netsnap s;
@@ -169,5 +186,6 @@ TEST_MAIN({
 	RUN(malformed_lines_are_refused);
 	RUN(each_link_is_named_raised_addressed_and_routed);
 	RUN(a_nic_that_never_appears_is_skipped);
+	RUN(only_a_link_that_carried_something_is_waited_for);
 	RUN(a_lease_keeps_only_what_is_left_of_it);
 })
