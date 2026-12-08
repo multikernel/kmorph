@@ -122,7 +122,7 @@ install: all
 	$(INSTALL) -d $(DESTDIR)$(STANDBYDIR)
 	$(INSTALL) -m 0755 dist/dracut/99kmorph-standby/module-setup.sh dist/standby/kmorph-switch $(DESTDIR)$(STANDBYDIR)/
 	$(INSTALL) -m 0644 dist/standby/*.service dist/standby/*.path dist/standby/*.target $(DESTDIR)$(STANDBYDIR)/
-	$(INSTALL) -m 0644 dist/systemd/kmorph.service $(DESTDIR)$(UNITDIR)/
+	$(INSTALL) -m 0644 dist/systemd/kmorph.service dist/systemd/kmorph-mount.service $(DESTDIR)$(UNITDIR)/
 	$(INSTALL) -m 0755 dist/networkmanager/kmorph-nm-handback $(DESTDIR)$(LIBDIR)/
 	$(INSTALL) -m 0644 dist/networkmanager/kmorph-nm-handback.service $(DESTDIR)$(UNITDIR)/
 	$(INSTALL) -m 0755 dist/kernel-install/60-kmorph.install $(DESTDIR)$(KINSTDIR)/

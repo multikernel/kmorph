@@ -1,0 +1,15 @@
+[Unit]
+Description=Mount the DAXFS filesystems kmorph kept through the takeover
+DefaultDependencies=no
+ConditionKernelCommandLine=kmorph.daxfs
+After=systemd-remount-fs.service
+Before=local-fs.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/kmorph mount
+
+[Install]
+WantedBy=local-fs.target

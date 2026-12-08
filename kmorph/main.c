@@ -17,6 +17,7 @@
 #include "arm.h"
 #include "client.h"
 #include "image.h"
+#include "mount.h"
 #include "upgrade.h"
 #include "watch.h"
 
@@ -58,7 +59,7 @@ static int status_run(const struct kmorph_config *cfg, const char *name, const s
 	return 0;
 }
 
-static const char *const verbs[] = { "image", "arm", "disarm", "status", "upgrade", "watch" };
+static const char *const verbs[] = { "image", "arm", "disarm", "status", "upgrade", "watch", "mount" };
 
 static void usage(void)
 {
@@ -96,6 +97,9 @@ int main(int argc, char **argv)
 		usage();
 
 	log_init("kmorph", STDERR_FILENO, -1);
+	/* For kmorph-mount.service alone. What to mount is on the command line, so no config is read */
+	if (!strcmp(verb, "mount"))
+		return mount_run(&mount_default_env) ? 1 : 0;
 	ret = config_load(config_path, &cfg, err, sizeof(err));
 	if (ret) {
 		log_err("config: %s", err);
