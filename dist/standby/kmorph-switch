@@ -81,7 +81,10 @@ log "systemd re-executed from $dev"
 # These ran against the standby root and must run again against the disk.
 systemctl restart systemd-journald.service systemd-udevd.service
 systemctl restart systemd-remount-fs.service systemd-sysctl.service \
-	systemd-tmpfiles-setup.service systemd-journal-flush.service 2>/dev/null
+	systemd-tmpfiles-setup.service 2>/dev/null
+# journald finds a journal its predecessor never closed and takes seconds
+# over it on a slow disk, with every logger waiting; nothing here needs it.
+systemctl restart --no-block systemd-journal-flush.service 2>/dev/null
 
 units=$(sed -n 's/^standby[[:space:]]*=[[:space:]]*//p' "$CONF" | tr ',' ' ')
 self=$(readlink /proc/self/ns/mnt)
