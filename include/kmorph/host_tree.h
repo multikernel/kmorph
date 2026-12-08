@@ -19,9 +19,7 @@
  *       cpus = <u64 ...>;
  *       memory@X { device_type = "memory"; reg = <base size>; } ...
  *       devices { pci_dddd_bb_ss_f { device-type = "pci"; pci-id;
- *                                   vendor-id; device-id; class-code;
- *                                   multikernel,iommu-base = <u64>; } ... }
- *                                   iommu-base: register base of its VT-d unit
+ *                                   vendor-id; device-id; class-code; } ... }
  *       vmcore {                       optional: what a vmcore needs
  *           #address-cells = <2>; #size-cells = <2>;
  *           page-offset = <u64>;       beyond the memory itself
