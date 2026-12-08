@@ -20,7 +20,7 @@ depends() {
 install() {
 	local unit
 
-	inst_multiple mount umount pivot_root udevadm systemctl sysctl \
+	inst_multiple mount umount pivot_root systemctl sysctl sleep cut \
 		readlink sed tr mkdir cat
 	inst_multiple -o e2fsck
 	inst_simple "$moddir/kmorph-switch" /usr/lib/kmorph/kmorph-switch

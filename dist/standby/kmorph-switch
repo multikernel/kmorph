@@ -30,7 +30,13 @@ PARTLABEL=*) dev="/dev/disk/by-partlabel/${root#PARTLABEL=}" ;;
 *) die "no usable root= on the command line: '$root'" ;;
 esac
 
-udevadm wait --timeout=60 "$dev" || die "root device $dev did not appear"
+# udevadm wait says the same, where udev is new enough to have it
+tries=600
+until [ -e "$dev" ]; do
+	tries=$((tries - 1))
+	[ "$tries" -gt 0 ] || die "root device $dev did not appear"
+	sleep 0.1
+done
 
 opts="$mode${flags:+,$flags}"
 mkdir -p /sysroot
