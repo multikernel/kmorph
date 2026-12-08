@@ -73,12 +73,12 @@ systemctl restart systemd-remount-fs.service systemd-sysctl.service \
 units=$(sed -n 's/^standby[[:space:]]*=[[:space:]]*//p' "$CONF" | tr ',' ' ')
 self=$(readlink /proc/self/ns/mnt)
 for unit in $units; do
-	pid=$(systemctl show -P MainPID "$unit")
+	pid=$(systemctl show --value -p MainPID "$unit")
 	[ -n "$pid" ] && [ "$pid" != 0 ] || continue
 	if [ "$(readlink "/proc/$pid/ns/mnt")" != "$self" ]; then
 		log "$unit has a mount namespace of its own; restarting it"
 		systemctl restart --no-block "$unit"
-	elif [ -n "$(systemctl show -P ExecReload "$unit")" ]; then
+	elif [ -n "$(systemctl show --value -p ExecReload "$unit")" ]; then
 		systemctl reload --no-block "$unit"
 	fi
 done
@@ -88,7 +88,7 @@ done
 # them again, so what they require on the disk is started here.
 wants=
 for target in $(systemctl list-units --type=target --state=active --plain --no-legend | cut -d' ' -f1); do
-	wants="$wants $(systemctl show -P Requires -P Wants "$target")"
+	wants="$wants $(systemctl show --value -p Requires -p Wants "$target")"
 done
 systemctl start --no-block -- $wants 2>/dev/null
 systemctl start --no-block default.target
