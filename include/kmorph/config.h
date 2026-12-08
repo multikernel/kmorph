@@ -22,6 +22,7 @@ struct kmorph_config {
 	struct strlist modules;	/* kernel modules the image builders add; unused by kmorph itself */
 	struct strlist standby;	/* units the successor runs before the takeover */
 	struct strlist standby_files;	/* extra paths the standby image builder copies */
+	struct strlist daxfs;	/* mount points of the DAXFS to keep; empty or "all": each; "none" */
 	bool network_root;	/* the image keeps dracut's networking for it; unused by kmorph itself */
 
 	/* Detection (successor side) */

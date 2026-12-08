@@ -848,8 +848,32 @@ static void warn_of_ram(const struct daxmount *m, const struct rangeset *ram, ui
 }
 
 /* The DAXFS mounts the successor can be told of, with a word on why another is not kept. */
-static int collect_daxfs(const struct mkfs *fs, const struct arm_hooks *h, struct daxmounts *dax)
+static bool daxfs_listed(const struct strlist *want)
 {
+	return want->count && strcmp(want->items[0], "all");
+}
+
+/* A mount the operator named is one they rely on, so arm fails where it would warn. */
+static int check_listed(const struct strlist *want, const struct daxmounts *dax)
+{
+	size_t i, j;
+
+	for (i = 0; i < want->count; i++) {
+		for (j = 0; j < dax->count && strcmp(dax->m[j].target, want->items[i]); j++)
+			;
+		if (j == dax->count) {
+			log_err("daxfs: %s cannot be kept: it is not a DAXFS mount whose region "
+				"and mount point fit on a command line", want->items[i]);
+			return -ENOENT;
+		}
+	}
+	return 0;
+}
+
+static int collect_daxfs(const struct kmorph_config *cfg, const struct mkfs *fs,
+			 const struct arm_hooks *h, struct daxmounts *dax)
+{
+	bool listed = daxfs_listed(&cfg->daxfs);
 	static struct daxmounts found, unaddressed;
 	struct rangeset ram = RANGESET_INIT;
 	uint64_t granule = 0;
@@ -858,7 +882,7 @@ static int collect_daxfs(const struct mkfs *fs, const struct arm_hooks *h, struc
 	int ret;
 
 	memset(dax, 0, sizeof(*dax));
-	if (!h->mountinfo_path)
+	if (!h->mountinfo_path || strlist_has(&cfg->daxfs, "none"))
 		return 0;
 	ret = daxmounts_read(h->mountinfo_path, h->iomem_path, &found, &unaddressed);
 	if (ret) {
@@ -866,19 +890,22 @@ static int collect_daxfs(const struct mkfs *fs, const struct arm_hooks *h, struc
 			strerror(-ret));
 		return ret;
 	}
-	for (i = 0; i < unaddressed.count; i++)
+	for (i = 0; i < unaddressed.count && !listed; i++)
 		log_warn("daxfs: %s is not kept: its memory region cannot be told from its mount",
 			 unaddressed.m[i].target);
 	if (!found.count)
-		return 0;
+		return listed ? check_listed(&cfg->daxfs, dax) : 0;
 	if (iomem_system_ram(h->iomem_path, &ram))
 		rangeset_free(&ram);
 	if (memory_granule(fs, h->block_size_path, &granule))
 		granule = 0;
 	for (i = 0; i < found.count; i++) {
+		if (listed && !strlist_has(&cfg->daxfs, found.m[i].target))
+			continue;
 		if (daxmounts_word(&found.m[i], word, sizeof(word)) == -EINVAL) {
-			log_warn("daxfs: %s is not kept: its mount point cannot be written on a "
-				 "command line", found.m[i].target);
+			if (!listed)
+				log_warn("daxfs: %s is not kept: its mount point cannot be "
+					 "written on a command line", found.m[i].target);
 			continue;
 		}
 		warn_of_ram(&found.m[i], &ram, granule);
@@ -887,7 +914,7 @@ static int collect_daxfs(const struct mkfs *fs, const struct arm_hooks *h, struc
 	rangeset_free(&ram);
 	if (dax->count)
 		log_info("daxfs: %zu mounts named on the successor's command line", dax->count);
-	return 0;
+	return listed ? check_listed(&cfg->daxfs, dax) : 0;
 }
 
 int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs *fs,
@@ -936,7 +963,7 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 	ret = ensure_pool(cfg, &machine, fs, h);
 	if (ret)
 		goto out;
-	ret = collect_daxfs(fs, h, &dax);
+	ret = collect_daxfs(cfg, fs, h, &dax);
 	if (ret)
 		goto out;
 	initrd_fd = successor_initrd(cfg, h);

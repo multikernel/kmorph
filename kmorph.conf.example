@@ -55,6 +55,11 @@ memory  = 512MB
 # Further paths the standby image carries.
 #standby_files = /usr/lib64/nginx/modules
 
+# The DAXFS filesystems kept through the takeover: all that are mounted,
+# none, or the ones mounted at these points. kmorph arm fails when one
+# named here cannot be kept.
+#daxfs = /var/lib/store
+
 # yes when the root is on the network, so that the successor image keeps
 # dracut's own networking to mount it. Otherwise kmorphd alone brings the network up until the disk's
 # network manager takes it over.

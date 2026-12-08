@@ -220,7 +220,25 @@ static void reset_devices_defaults_to_yes(void)
 	CHECK(config_parse("reset_devices = maybe\n", &c, err, sizeof(err)) < 0);
 }
 
+static void daxfs_is_all_none_or_mount_points(void)
+{
+	struct kmorph_config c;
+	char err[128];
+
+	CHECK_EQ(config_parse("daxfs = /var/lib/store, /mnt/vm\n", &c, err, sizeof(err)), 0);
+	CHECK_EQ(c.daxfs.count, 2);
+	CHECK_STREQ(c.daxfs.items[1], "/mnt/vm");
+	config_free(&c);
+	CHECK_EQ(config_parse("daxfs = none\n", &c, err, sizeof(err)), 0);
+	config_free(&c);
+	CHECK_EQ(config_parse("daxfs = all\n", &c, err, sizeof(err)), 0);
+	config_free(&c);
+	CHECK(config_parse("daxfs = none, /mnt/vm\n", &c, err, sizeof(err)) < 0);
+	CHECK(config_parse("daxfs = store\n", &c, err, sizeof(err)) < 0);
+}
+
 TEST_MAIN({
+	RUN(daxfs_is_all_none_or_mount_points);
 	RUN(defaults_apply_when_keys_are_absent);
 	RUN(parses_every_key_with_comments_and_spacing);
 	RUN(empty_value_means_unset);
