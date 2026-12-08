@@ -100,7 +100,6 @@ static int config_set(struct kmorph_config *c, const char *key, const char *valu
 	}
 	if (!strcmp(key, "standby_files")) {
 		strlist_free(&c->standby_files);
-	strlist_free(&c->daxfs);
 		return *value ? parse_strlist(value, &c->standby_files) : 0;
 	}
 	if (!strcmp(key, "daxfs")) {
@@ -229,6 +228,7 @@ void config_free(struct kmorph_config *c)
 	strlist_free(&c->modules);
 	strlist_free(&c->standby);
 	strlist_free(&c->standby_files);
+	strlist_free(&c->daxfs);
 	free(c->dump);
 	free(c->console);
 	free(c->console_login);
