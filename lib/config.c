@@ -52,6 +52,22 @@ static int set_bool(bool *dst, const char *value)
 	return 0;
 }
 
+/* all or none, or mount points; a word among paths would be a path left unkept */
+static int parse_daxfs(const char *value, struct strlist *out)
+{
+	size_t i;
+	int ret = parse_strlist(value, out);
+
+	if (ret)
+		return ret;
+	if (out->count == 1 && (!strcmp(out->items[0], "all") || !strcmp(out->items[0], "none")))
+		return 0;
+	for (i = 0; i < out->count; i++)
+		if (out->items[i][0] != '/')
+			return -EINVAL;
+	return 0;
+}
+
 static int config_set(struct kmorph_config *c, const char *key, const char *value)
 {
 	if (!strcmp(key, "cpus")) {
@@ -84,7 +100,12 @@ static int config_set(struct kmorph_config *c, const char *key, const char *valu
 	}
 	if (!strcmp(key, "standby_files")) {
 		strlist_free(&c->standby_files);
+	strlist_free(&c->daxfs);
 		return *value ? parse_strlist(value, &c->standby_files) : 0;
+	}
+	if (!strcmp(key, "daxfs")) {
+		strlist_free(&c->daxfs);
+		return *value ? parse_daxfs(value, &c->daxfs) : 0;
 	}
 	if (!strcmp(key, "network_root"))
 		return set_bool(&c->network_root, value);

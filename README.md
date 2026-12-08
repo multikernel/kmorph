@@ -211,6 +211,7 @@ else has a default. `kmorph.conf.example` lists every key.
 | `modules` | | Kernel modules the distro image builders add to the successor image, comma separated: the vsock transport when it is a module, drivers for devices in `devices`. Ignored with `initrd`, whose image carries its own. |
 | `standby` | | systemd units the successor runs before the takeover, comma separated. See [Standby services](#standby-services). |
 | `standby_files` | | Further files or directories the standby image carries, such as plugins from a package other than the unit's. |
+| `daxfs` | `all` | The DAXFS filesystems kept through the takeover: `all` that are mounted, `none`, or the ones at these mount points, comma separated. See [Files that outlive the kernel](#files-that-outlive-the-kernel). |
 | `network_root` | `no` | `yes` when the root is on the network, so that the successor image keeps dracut's own networking to mount it. Otherwise kmorphd alone brings the network up until the disk's network manager takes it over. |
 | `console` | | Serial line that shows the successor's kernel messages, e.g. `ttyS0` or `ttyAMA0`, or `tty0` for the screen, see [Successor console](#successor-console). |
 | `console_baud` | `115200` | Speed of that line. |
@@ -437,7 +438,10 @@ A program that wants its state back opens the same path. It has to bring
 the file to a state worth finding first: before an upgrade it has the time,
 after a crash the file is as the crash left it.
 
-`kmorph arm` warns of every DAXFS it does not keep, and of one that costs
+`daxfs` in the config says which ones: every DAXFS mounted, which is the
+default, none, or the ones at the mount points it lists. `kmorph arm` fails
+when a filesystem named there cannot be kept. Of the ones it finds by
+itself, it warns of every DAXFS it does not keep, and of one that costs
 RAM:
 
 - one mounted from a dma-buf whose address the mount table does not show:

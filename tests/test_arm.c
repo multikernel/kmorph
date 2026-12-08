@@ -315,6 +315,55 @@ static void arm_names_the_daxfs_mounts_on_the_successors_command_line(void)
 	config_free(&cfg);
 }
 
+static int arm_with_daxfs(const char *daxfs)
+{
+	static const char mounts[] =
+		"30 22 0:50 / /var/lib/store rw - daxfs none rw,phys=0x80000000,size=4096\n"
+		"31 22 0:51 / /mnt/scratch rw - daxfs none rw,phys=0x90000000,size=4096\n"
+		"32 22 0:52 / /mnt/lost rw - daxfs none rw,source=dmabuf,size=4096\n";
+	struct mkfs fs = { sysfs };
+	struct arm_hooks h = hooks;
+	char text[256], err[64];
+	int ret;
+
+	setup();
+	h.mountinfo_path = mountinfo_path;
+	CHECK_EQ(file_write(mountinfo_path, mounts, sizeof(mounts) - 1), 0);
+	config_free(&cfg);
+	snprintf(text, sizeof(text), "cpus = 1-4\nmemory = 512MB\nkernel = /boot/vmlinuz\n%s%s\n",
+		 daxfs ? "daxfs = " : "", daxfs ? daxfs : "");
+	CHECK_EQ(config_parse(text, &cfg, err, sizeof(err)), 0);
+	calls.cmdline[0] = '\0';
+	ret = arm_run(&cfg, "generation-1", &fs, &h);
+	config_free(&cfg);
+	return ret;
+}
+
+static void the_operator_says_which_daxfs_to_keep(void)
+{
+	CHECK_EQ(arm_with_daxfs(NULL), 0);
+	CHECK(strstr(calls.cmdline, "kmorph.daxfs=/var/lib/store:"));
+	CHECK(strstr(calls.cmdline, "kmorph.daxfs=/mnt/scratch:"));
+
+	CHECK_EQ(arm_with_daxfs("all"), 0);
+	CHECK(strstr(calls.cmdline, "kmorph.daxfs=/mnt/scratch:"));
+
+	CHECK_EQ(arm_with_daxfs("/var/lib/store"), 0);
+	CHECK(strstr(calls.cmdline, "kmorph.daxfs=/var/lib/store:"));
+	CHECK(!strstr(calls.cmdline, "/mnt/scratch"));
+
+	CHECK_EQ(arm_with_daxfs("none"), 0);
+	CHECK(!strstr(calls.cmdline, "kmorph.daxfs"));
+}
+
+/* Named, it is relied on: better no successor than one that comes up without it */
+static void a_named_daxfs_that_cannot_be_kept_fails_the_arm(void)
+{
+	CHECK(arm_with_daxfs("/var/lib/store,/mnt/lost") < 0);
+	CHECK(arm_with_daxfs("/mnt/nothing") < 0);
+	CHECK_STREQ(calls.cmdline, "");
+}
+
 static void dump_config_relaxes_the_successors_devmem(void)
 {
 	struct mkfs fs = { sysfs };
@@ -1332,6 +1381,8 @@ TEST_MAIN({
 	CHECK_EQ(file_write(block_size, "8000000\n", 8), 0);
 	RUN(arm_creates_loads_and_execs);
 	RUN(arm_names_the_daxfs_mounts_on_the_successors_command_line);
+	RUN(the_operator_says_which_daxfs_to_keep);
+	RUN(a_named_daxfs_that_cannot_be_kept_fails_the_arm);
 	RUN(dump_config_relaxes_the_successors_devmem);
 	RUN(arm_passes_devices_to_the_instance);
 	RUN(arm_hands_over_a_host_tree_from_firmware_and_sysfs);
