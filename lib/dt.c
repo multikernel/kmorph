@@ -311,8 +311,6 @@ static int emit_pci_device_nodes(void *fdt, const struct pci_list *devices, bool
 		TRY(fdt_property_u32(fdt, "device-id", d->device));
 		if (host_tree)
 			TRY(fdt_property_u32(fdt, "class-code", d->class));
-		if (host_tree && d->iommu)
-			TRY(fdt_property_u64(fdt, "multikernel,iommu-base", d->iommu));
 		TRY(fdt_end_node(fdt));
 	}
 	return 0;
