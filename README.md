@@ -14,8 +14,8 @@ The takeover happens in two ways:
   the machine. No reboot, no operator, about one second from detection to a
   running successor, and the predecessor's memory can be kept as a vmcore
   for post-mortem inspection.
-- **On request.** `kmorph upgrade` hands the machine to a successor running
-  a new kernel: a kernel upgrade without a reboot.
+- **On request.** `systemctl start kmorph-upgrade` hands the machine to a
+  successor running a new kernel: a kernel upgrade without a reboot.
 
 Either way the successor then becomes the machine's kernel, and can arm a
 successor of its own, so a machine can go from kernel to kernel for as many
@@ -165,14 +165,29 @@ program.
 
 ## Upgrading the kernel
 
-`kmorph upgrade` hands the machine to the armed successor while the
-predecessor is healthy. The whole upgrade is:
+`kmorph-upgrade.service` hands the machine to the armed successor while
+the predecessor is healthy. The whole upgrade is:
 
 ```
-# dnf upgrade kernel           # or apt; the kernel hook rebuilds the image
-# systemctl restart kmorph     # arm a successor running the new kernel
-# kmorph upgrade
+# dnf upgrade kernel               # or apt; the kernel hook rebuilds the image
+# systemctl restart kmorph         # arm a successor running the new kernel
+# systemctl start kmorph-upgrade
 ```
+
+The unit first has journald close its journal, which the successor's
+journald otherwise finds unclean and is busy over for seconds, and then
+runs `kmorph upgrade`. Anything else that has to be put in order while the
+predecessor still runs is a step of the operator's own, added by a drop-in,
+and one that fails stops the upgrade:
+
+```
+# /etc/systemd/system/kmorph-upgrade.service.d/store.conf
+[Service]
+ExecStartPre=/usr/local/bin/quiesce-store
+```
+
+`kmorph upgrade` run by hand skips all of these steps, so the unit is the
+way to upgrade.
 
 `kmorph upgrade` refuses when no successor is armed, or when another kernel
 runs under this one and would lose its host. Otherwise it sends kmorphd the
@@ -189,21 +204,6 @@ within ten seconds, the command thaws the filesystems and fails, and the
 predecessor stays the machine's kernel.
 
 The successor's `kmorph status` then reports `predecessor=handed-over`.
-
-`kmorph-upgrade.service` runs the same command, and `systemctl start
-kmorph-upgrade` is the way to upgrade when something has to be put in
-order while the predecessor still runs. The unit itself has journald close
-its journal first, which the successor's journald otherwise finds unclean.
-A drop-in adds a step of the operator's own, and one that fails stops the
-upgrade:
-
-```
-# /etc/systemd/system/kmorph-upgrade.service.d/store.conf
-[Service]
-ExecStartPre=/usr/local/bin/quiesce-store
-```
-
-`kmorph upgrade` run by hand skips all of them.
 
 ## Configuration
 
