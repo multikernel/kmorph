@@ -186,7 +186,7 @@ static int init_pool(const struct kmorph_config *cfg, const struct mkfs *fs,
 	struct range claim;
 	uint64_t granule, pool_bytes;
 	bool claimed = false;
-	int ret;
+	int ret, claim_ret = 0;
 
 	if (memory_granule(fs, h->block_size_path, &granule))
 		granule = MEMORY_BLOCK_SIZE_FALLBACK;
@@ -197,12 +197,8 @@ static int init_pool(const struct kmorph_config *cfg, const struct mkfs *fs,
 		return ret;
 	console_platform_devices(cfg, &platform);
 	if (h->pool_claim_path && !pool_claim_read(h->pool_claim_path, &claim)) {
-		ret = write_baseline(cfg, fs, pool_bytes, &claim, &devices, &platform);
-		if (ret)
-			log_warn("cannot claim the %llu MB kept at %#llx for the pool (%s); taking the pool from this kernel",
-				 (unsigned long long)claim.size >> 20,
-				 (unsigned long long)claim.base, strerror(-ret));
-		claimed = !ret;
+		claim_ret = write_baseline(cfg, fs, pool_bytes, &claim, &devices, &platform);
+		claimed = !claim_ret;
 		/* Unclaimed, the memory is still free for the next arm to take. */
 		if (claimed)
 			unlink(h->pool_claim_path);
@@ -210,6 +206,11 @@ static int init_pool(const struct kmorph_config *cfg, const struct mkfs *fs,
 	if (!claimed)
 		ret = write_baseline(cfg, fs, pool_bytes, NULL, &devices, &platform);
 	free(devices.devs);
+	/* The claim is to blame only if the pool comes up without it */
+	if (claim_ret && !ret)
+		log_warn("cannot claim the %llu MB kept at %#llx for the pool (%s); took the pool from this kernel",
+			 (unsigned long long)claim.size >> 20,
+			 (unsigned long long)claim.base, strerror(-claim_ret));
 	if (ret)
 		log_err("pool initialisation failed: %s", strerror(-ret));
 	else if (claimed)
