@@ -632,6 +632,14 @@ plus one granule, from the top of the largest adoptable range, recorded in
 `/run/kmorph/pool-memory`. The next `kmorph arm` builds its pool from that
 range, and every generation starts out as the first one did.
 
+A kernel that took over runs on a part of the machine only: not on the
+pool it booted in, nor on the pools of the kernels before it. So the host
+tree it hands on lists the machine's RAM as it was handed it, not the RAM
+it runs on, and its successor takes what no kernel uses any more along with
+the rest. A pool a dead kernel ran in is whole again two takeovers later,
+which is what keeps a machine from running out of room for the next one:
+it needs room for three pools beside the first.
+
 ## How it works
 
 Everything novel is in the kernel. kmorph is orchestration over the
@@ -648,8 +656,9 @@ returns to load, boot, halt and fence, and vsock for liveness and requests.
    successor's CPUs, memory and devices. The same transaction carries the
    host tree, a `chosen { multikernel,host-tree { ... } }` node naming every
    CPU on the machine, from the ACPI MADT, the firmware device tree or the
-   kernel's own host tree, the RAM map from `/proc/iomem` and the PCI
-   inventory from sysfs. With `dump` set, the tree also carries a `vmcore`
+   kernel's own host tree, the machine's RAM, which is the RAM map from
+   `/proc/iomem` with the pool, or the list in the kernel's own host tree,
+   and the PCI inventory from sysfs. With `dump` set, the tree also carries a `vmcore`
    node with where the kernel keeps its vmcoreinfo, its per-CPU crash note
    buffers and its direct map; the node also tells the predecessor kernel
    to save each CPU's registers when it stops, so the dump carries them.

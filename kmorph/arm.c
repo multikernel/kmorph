@@ -365,6 +365,35 @@ static int resolve_cpus(const struct cpulist *numbers, const struct cpulist *mac
 	return 0;
 }
 
+#define POOL_RESOURCE "Multikernel Memory Pool"
+
+/*
+ * The machine's RAM: what this kernel runs on and the pool it took out of
+ * that, or the list it was handed if it took over. Such a kernel runs on
+ * a part of the machine only, and naming just that part would hide the
+ * rest, what its predecessors ran in and never gave it, from every kernel
+ * after it.
+ */
+static int machine_ram(const struct arm_hooks *h, struct rangeset *ram)
+{
+	struct rangelist pool = RANGELIST_INIT;
+	struct host_tree own;
+	size_t i;
+	int ret = 0;
+
+	if (h->own_host_tree && !host_tree_read(h->own_host_tree, &own)) {
+		ret = rangeset_copy(ram, &own.ram);
+		host_tree_free(&own);
+	}
+	if (!ret && !ram->count)
+		ret = iomem_system_ram(h->iomem_path, ram);
+	if (!ret && !iomem_named(h->iomem_path, POOL_RESOURCE, &pool))
+		for (i = 0; !ret && i < pool.count; i++)
+			ret = rangeset_add(ram, pool.r[i].base, pool.r[i].size);
+	rangelist_free(&pool);
+	return ret;
+}
+
 /*
  * The host tree the successor boots with: every CPU on the machine, the
  * machine's RAM, and its PCI devices. The successor can only fence and
@@ -382,7 +411,7 @@ static int build_host_tree(const struct kmorph_config *cfg, const struct arm_hoo
 	memcpy(ht->cpus.ids, machine->ids, machine->count * sizeof(*ht->cpus.ids));
 	ht->cpus.count = machine->count;
 
-	ret = iomem_system_ram(h->iomem_path, &ht->ram);
+	ret = machine_ram(h, &ht->ram);
 	if (ret || !ht->ram.count) {
 		log_err("no machine RAM map in %s", h->iomem_path);
 		host_tree_free(ht);

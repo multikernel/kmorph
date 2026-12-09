@@ -629,6 +629,60 @@ static void arm_without_acpi_hands_over_its_own_host_tree(void)
 	config_free(&cfg);
 }
 
+/*
+ * A kernel that took over runs on a part of the machine; the successor it
+ * arms still hears of all of it, and of the pool a first kernel took out.
+ */
+static void arm_hands_the_machines_ram_on(void)
+{
+	static const char own_iomem[] =
+		"00400000-37ffffff : System RAM (multikernel)\n"
+		"39000000-58ffffff : System RAM\n";
+	static const char first_iomem[] =
+		"00100000-593fffff : System RAM\n"
+		"59400000-797fffff : Multikernel Memory Pool\n"
+		"79800000-7ffdbfff : System RAM\n";
+	fdt64_t reg[] = { cpu_to_fdt64(0x100000), cpu_to_fdt64(0x7fedc000) };
+	struct mkfs fs = { sysfs };
+	char path[700];
+	void *dtbo;
+	size_t size;
+	int ht, node;
+
+	setup();
+	unlink(madt_path);
+	put_own_host_tree();
+	snprintf(path, sizeof(path), "%s/memory@100000", own_host_tree);
+	mkdir(path, 0755);
+	snprintf(path, sizeof(path), "%s/memory@100000/reg", own_host_tree);
+	CHECK_EQ(file_write(path, reg, sizeof(reg)), 0);
+	CHECK_EQ(file_write(iomem_path, own_iomem, sizeof(own_iomem) - 1), 0);
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
+	unlink(path);
+	snprintf(path, sizeof(path), "%s/memory@100000", own_host_tree);
+	rmdir(path);
+	remove_own_host_tree();
+	dtbo = read_blob("overlays/new", &size);
+	ht = chosen_host_tree(dtbo);
+	node = fdt_subnode_offset(dtbo, ht, "memory@100000");
+	CHECK(node >= 0);
+	CHECK_EQ(fdt_test_get_u64(dtbo, node, "reg", 1), 0x7fedc000);
+	CHECK(fdt_subnode_offset(dtbo, ht, "memory@400000") < 0);
+	free(dtbo);
+	config_free(&cfg);
+
+	setup();
+	CHECK_EQ(file_write(iomem_path, first_iomem, sizeof(first_iomem) - 1), 0);
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
+	dtbo = read_blob("overlays/new", &size);
+	ht = chosen_host_tree(dtbo);
+	node = fdt_subnode_offset(dtbo, ht, "memory@100000");
+	CHECK(node >= 0);
+	CHECK_EQ(fdt_test_get_u64(dtbo, node, "reg", 1), 0x7ffdc000 - 0x100000);
+	free(dtbo);
+	config_free(&cfg);
+}
+
 static void put_dt_cpu(const char *node, const char *type, const void *reg, size_t reg_len)
 {
 	char rel[128];
@@ -1391,6 +1445,7 @@ TEST_MAIN({
 	RUN(arm_without_crash_support_omits_the_vmcore_node);
 	RUN(arm_refuses_to_proceed_without_a_host_tree);
 	RUN(arm_without_acpi_hands_over_its_own_host_tree);
+	RUN(arm_hands_the_machines_ram_on);
 	RUN(arm_without_acpi_reads_the_firmware_tree_cpus);
 	RUN(console_config_hands_the_serial_device_to_the_successor);
 	RUN(console_config_puts_the_serial_device_in_a_new_pool);
