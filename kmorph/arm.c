@@ -173,10 +173,10 @@ static int write_baseline(const struct kmorph_config *cfg, const struct mkfs *fs
 
 /*
  * A new pool holds the successor's memory plus one memory granule: the
- * kernel carves its pool park area out of pool
- * memory, so a pool sized exactly to the successor comes up a few pages
- * short. On a kernel that took the machine over, it starts from the
- * memory kmorphd kept out of this kernel for it.
+ * kernel keeps the instance's manifest and message ring in pool memory
+ * beside it, so a pool sized exactly to the successor comes up short.
+ * On a kernel that took the machine over, it starts from the memory
+ * kmorphd kept out of this kernel for it.
  */
 static int init_pool(const struct kmorph_config *cfg, const struct mkfs *fs,
 		     const struct arm_hooks *h)
