@@ -9,6 +9,7 @@
 #include "kmorph/daxmounts.h"
 #include "kmorph/dt.h"
 #include "kmorph/mkfs.h"
+#include "link.h"
 
 /* The syscalls and paths arming needs, injectable for tests. */
 struct arm_hooks {
@@ -36,6 +37,7 @@ struct arm_hooks {
 	/* The network identity of the NICs but those in skip, as text; NULL: none is handed over. */
 	int (*net_snapshot)(const struct strlist *skip, char **text);
 	const char *mountinfo_path;	/* the mount table, for the DAXFS to keep; NULL: none is kept */
+	const struct link_env *link;	/* for the standby link; NULL: standby services stay offline */
 };
 
 extern const struct arm_hooks arm_default_hooks;
