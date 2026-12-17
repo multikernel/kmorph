@@ -7,6 +7,7 @@
 #include "kmorph/log.h"
 #include "kmorph/request.h"
 #include "client.h"
+#include "drain.h"
 #include "freeze.h"
 #include "upgrade.h"
 #include "watch.h"
@@ -53,6 +54,12 @@ int upgrade_run(const struct kmorph_config *cfg, const char *name, const struct 
 		return ret;
 	}
 
+	/* Before the freeze: a unit that stops writes its last logs */
+	ret = drain_run(cfg, name, false, &drain_default_env);
+	if (ret) {
+		drain_run(cfg, name, true, &drain_default_env);
+		return ret;
+	}
 	ret = watch_push(id, &cfg->devices);
 	if (ret)
 		log_warn("upgrade: the successor keeps the last network identity it got: %s",
@@ -62,6 +69,7 @@ int upgrade_run(const struct kmorph_config *cfg, const char *name, const struct 
 	ret = freeze_filesystems(&frozen);
 	if (ret) {
 		log_err("upgrade: cannot freeze the filesystems: %s", strerror(-ret));
+		drain_run(cfg, name, true, &drain_default_env);
 		return ret;
 	}
 	log_info("upgrade: froze %zu filesystems", frozen.count);
@@ -86,5 +94,6 @@ int upgrade_run(const struct kmorph_config *cfg, const char *name, const struct 
 thaw:
 	thaw_all(&freeze_default_ops, &frozen);
 	freeze_set_free(&frozen);
+	drain_run(cfg, name, true, &drain_default_env);
 	return ret;
 }

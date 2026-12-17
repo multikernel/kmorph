@@ -28,7 +28,7 @@ static int default_ifindex(const char *name)
 }
 
 const struct link_env link_default_env = {
-	default_talk, default_ifindex, "/proc/sys/net", LINK_STATE_PATH, NULL,
+	default_talk, default_ifindex, "/proc/sys/net", "/sys/class/net", LINK_STATE_PATH, NULL,
 };
 
 static const struct netsnap_link *link_named(const struct netsnap *s, const char *name)
@@ -328,6 +328,24 @@ int link_state(const struct link_env *env, struct stlink *l)
 	return ret;
 }
 
+int link_drain(const char *instance, const struct link_env *env, bool on)
+{
+	char dev[IFNAMSIZ];
+	struct rtnl_req r;
+	struct stlink l;
+	size_t i;
+	int ifindex, ret = link_state(env, &l);
+
+	for (i = 0; !ret && i < l.count; i++) {
+		stlink_netdev_name(instance, i, dev, sizeof(dev));
+		ifindex = env->ifindex(dev);
+		ret = ifindex > 0 ? stlink_drain_req(&r, ifindex, on) : -ENODEV;
+		if (!ret)
+			ret = env->talk(env->ctx, &r);
+	}
+	return ret;
+}
+
 void link_detach(const char *instance, const struct link_env *env)
 {
 	struct stlink l;
@@ -338,4 +356,36 @@ void link_detach(const char *instance, const struct link_env *env)
 	if (l.ports[1] && reserve_ports(env, l.ports, false))
 		log_warn("standby: ports %u-%u still kept from this kernel", l.ports[0], l.ports[1]);
 	unlink(env->state_path);
+}
+
+static unsigned long long counter(const struct link_env *env, const char *dev, const char *name)
+{
+	char path[PATH_MAX], *text;
+	unsigned long long v = 0;
+
+	snprintf(path, sizeof(path), "%s/%s/statistics/%s", env->class_net, dev, name);
+	if (!file_read_string(path, &text)) {
+		v = strtoull(text, NULL, 10);
+		free(text);
+	}
+	return v;
+}
+
+void link_describe(const char *instance, const struct link_env *env, FILE *out)
+{
+	char dev[IFNAMSIZ];
+	struct stlink l;
+	size_t i;
+
+	if (link_state(env, &l)) {
+		fprintf(out, "standby services: offline until the takeover\n");
+		return;
+	}
+	fprintf(out, "standby services: live, local ports %u-%u\n", l.ports[0], l.ports[1]);
+	for (i = 0; i < l.count; i++) {
+		stlink_netdev_name(instance, i, dev, sizeof(dev));
+		fprintf(out, "  %s through %s: %llu packets to the successor, %llu from it\n",
+			l.lower[i], dev, counter(env, dev, "tx_packets"),
+			counter(env, dev, "rx_packets"));
+	}
 }

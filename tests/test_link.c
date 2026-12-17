@@ -55,7 +55,7 @@ static int fake_talk(void *ctx, struct rtnl_req *r)
 	return 0;
 }
 
-static struct link_env env = { fake_talk, fake_ifindex, root, state, NULL };
+static struct link_env env = { fake_talk, fake_ifindex, root, root, state, NULL };
 
 static void put(const char *rel, const char *text)
 {

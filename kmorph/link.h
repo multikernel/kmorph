@@ -1,6 +1,8 @@
 #ifndef KMORPH_LINK_H
 #define KMORPH_LINK_H
 
+#include <stdio.h>
+
 #include "kmorph/config.h"
 #include "kmorph/rtnl.h"
 #include "kmorph/stlink.h"
@@ -12,6 +14,7 @@ struct link_env {
 	int (*talk)(void *ctx, struct rtnl_req *r);
 	int (*ifindex)(const char *name);	/* 0 when there is none */
 	const char *proc_net;			/* /proc/sys/net */
+	const char *class_net;			/* /sys/class/net */
 	const char *state_path;
 	void *ctx;
 };
@@ -42,5 +45,11 @@ void link_detach(const char *instance, const struct link_env *env);
 
 /* The link of the armed successor; -ENOENT when there is none or it is offline. */
 int link_state(const struct link_env *env, struct stlink *l);
+
+/* With the link live, steers every new connection to the successor, or stops that. */
+int link_drain(const char *instance, const struct link_env *env, bool on);
+
+/* What kmorph status says of the link, with the packets each interface carried. */
+void link_describe(const char *instance, const struct link_env *env, FILE *out);
 
 #endif
