@@ -1,0 +1,4 @@
+# mk-*: the predecessor's end of a standby link, which must stay up with
+# no address of its own. kmorph-*: the successor's end, removed at the
+# takeover; this covers the case where it cannot be removed.
+SUBSYSTEM=="net", KERNEL=="mk-*|kmorph-*", ENV{NM_UNMANAGED}="1"

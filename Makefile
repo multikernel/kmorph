@@ -109,13 +109,15 @@ UNITDIR   = $(PREFIX)/lib/systemd/system
 KINSTDIR  = $(PREFIX)/lib/kernel/install.d
 POSTINSTDIR = /etc/kernel/postinst.d
 IRTDIR    = $(PREFIX)/share/initramfs-tools
+UDEVDIR   = $(PREFIX)/lib/udev/rules.d
 
 install: all
 	$(INSTALL) -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)/etc/kmorph
 	$(INSTALL) -m 0755 $(BIN)/kmorph $(KMORPHD_INSTALL) $(DESTDIR)$(PREFIX)/bin/
 	$(INSTALL) -m 0644 kmorph.conf.example $(DESTDIR)/etc/kmorph/
 	$(INSTALL) -d $(DESTDIR)$(DRACUTDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(UNITDIR) $(DESTDIR)$(KINSTDIR) $(DESTDIR)$(POSTINSTDIR)
-	$(INSTALL) -d $(DESTDIR)$(IRTDIR)/hooks $(DESTDIR)$(IRTDIR)/scripts/init-premount
+	$(INSTALL) -d $(DESTDIR)$(IRTDIR)/hooks $(DESTDIR)$(IRTDIR)/scripts/init-premount $(DESTDIR)$(UDEVDIR)
+	$(INSTALL) -m 0644 dist/udev/85-kmorph.rules $(DESTDIR)$(UDEVDIR)/
 	$(INSTALL) -m 0755 dist/dracut/99kmorph/module-setup.sh $(DESTDIR)$(DRACUTDIR)/
 	$(INSTALL) -m 0644 dist/dracut/99kmorph/kmorphd-initrd.service $(DESTDIR)$(DRACUTDIR)/
 	$(INSTALL) -m 0755 dist/dracut/kmorph-mkimage $(DESTDIR)$(LIBDIR)/
