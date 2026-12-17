@@ -91,4 +91,8 @@ extern const struct netsnap_env netsnap_default_env;
  */
 int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *restored);
 
+/* Puts a link's addresses and routes on the interface ifindex. */
+void netsnap_apply_addrs(const struct netsnap_env *env, const struct netsnap_link *l,
+			 int ifindex);
+
 #endif

@@ -625,10 +625,27 @@ static void restore_routes(const struct netsnap_env *env, const struct netsnap_l
 	}
 }
 
+void netsnap_apply_addrs(const struct netsnap_env *env, const struct netsnap_link *l,
+			 int ifindex)
+{
+	size_t j;
+	int ret;
+
+	for (j = 0; j < l->naddrs; j++) {
+		ret = restore_addr(env, &l->addrs[j], ifindex);
+		if (ret == -ETIME)
+			log_info("network: %s: the lease of address %zu ran out", l->name, j);
+		else if (ret)
+			log_warn("network: %s: address %zu not restored: %s", l->name, j,
+				 strerror(-ret));
+	}
+	restore_routes(env, l, ifindex);
+}
+
 int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *restored)
 {
 	char done[768] = "";
-	size_t i, j, len = 0;
+	size_t i, len = 0;
 	int up = 0;
 
 	for (i = 0; i < s->count; i++) {
@@ -654,15 +671,7 @@ int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *
 			log_warn("network: cannot bring %s up: %s", l->name, strerror(-ret));
 			continue;
 		}
-		for (j = 0; j < l->naddrs; j++) {
-			ret = restore_addr(env, &l->addrs[j], ifindex);
-			if (ret == -ETIME)
-				log_info("network: %s: the lease of address %zu ran out", l->name, j);
-			else if (ret)
-				log_warn("network: %s: address %zu not restored: %s", l->name, j,
-					 strerror(-ret));
-		}
-		restore_routes(env, l, ifindex);
+		netsnap_apply_addrs(env, l, ifindex);
 		if (len < sizeof(done))
 			len += snprintf(done + len, sizeof(done) - len, "%s%s on %s (%zu addresses, %zu routes)",
 					up ? ", " : "", l->name, l->pci, l->naddrs, l->nroutes);
