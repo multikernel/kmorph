@@ -84,6 +84,7 @@ struct rtmsg {
 
 #define RTM_NEWLINK	16
 #define RTM_NEWADDR	20
+#define RTM_DELADDR	21
 #define RTM_GETADDR	22
 #define RTM_NEWROUTE	24
 #define RTM_GETROUTE	26
@@ -91,6 +92,11 @@ struct rtmsg {
 #define IFLA_ADDRESS	1
 #define IFLA_IFNAME	3
 #define IFLA_MTU	4
+#define IFLA_LINKINFO	18
+#define IFLA_INFO_KIND	1
+#define IFLA_INFO_DATA	2
+
+#define NLA_F_NESTED	0x8000
 
 #define IFA_ADDRESS	1
 #define IFA_LOCAL	2
@@ -133,6 +139,9 @@ struct rtnl_req {
 void rtnl_req_init(struct rtnl_req *r, uint16_t type, uint16_t flags, const void *body,
 		   size_t len);
 int rtnl_req_attr(struct rtnl_req *r, uint16_t type, const void *data, size_t len);
+/* Opens a nested attribute: its offset, for rtnl_req_nest_end to close, or -errno. */
+int rtnl_req_nest(struct rtnl_req *r, uint16_t type);
+void rtnl_req_nest_end(struct rtnl_req *r, int nest);
 /* The fixed header of a message, past its netlink header. */
 void *rtnl_body(const struct nlmsghdr *h);
 /* The attribute of the given type after a fixed header of hdrlen bytes, or NULL. */
