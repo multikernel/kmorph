@@ -1410,6 +1410,55 @@ static void arm_hands_the_network_identity_to_the_successor(void)
 	config_free(&cfg);
 }
 
+static int steered_from;
+
+static int fake_link_talk(void *ctx, struct rtnl_req *r)
+{
+	(void)ctx;
+	if (rtnl_attr(&r->hdr, sizeof(struct ifinfomsg), IFLA_LINKINFO | NLA_F_NESTED))
+		steered_from = ((struct ifinfomsg *)rtnl_body(&r->hdr))->ifi_index;
+	return 0;
+}
+
+static int fake_link_ifindex(const char *name)
+{
+	return !strcmp(name, "mk-generatio-0") ? 9 : !strcmp(name, "enp1s0") ? 2 : 0;
+}
+
+static int fake_routed_snapshot(const struct strlist *skip, char **text)
+{
+	(void)skip;
+	*text = strdup("link 0000:01:00.0 enp1s0 52:54:00:12:34:56 1500\n"
+		       "route 0000:01:00.0 0.0.0.0/0 192.168.122.1 100 4 0\n");
+	return 1;
+}
+
+static void arm_shares_the_default_route_interface_with_standby_services(void)
+{
+	char state[PATH_MAX];
+	struct link_env env = { fake_link_talk, fake_link_ifindex, sysfs, state, NULL };
+	struct arm_hooks h = hooks;
+	struct mkfs fs = { sysfs };
+	struct cpio_entry e;
+	char err[64];
+
+	setup();
+	snprintf(state, sizeof(state), "%s/standby-link", sysfs);
+	config_free(&cfg);
+	config_parse("cpus = 1-4\nmemory = 4GB\nkernel = /boot/vmlinuz\nstandby = nginx.service\n",
+		     &cfg, err, sizeof(err));
+	h.net_snapshot = fake_routed_snapshot;
+	h.link = &env;
+	steered_from = 0;
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &h), 0);
+	CHECK_EQ(appended_entry("etc/kmorph/standby-link", &e), 1);
+	CHECK(e.len && !memcmp(e.data, "link enp1s0\n", 12));
+	CHECK_EQ(steered_from, 9);
+	CHECK_EQ(access(state, F_OK), 0);
+	unlink(state);
+	config_free(&cfg);
+}
+
 TEST_MAIN({
 	if (!mkdtemp(sysfs)) {
 		perror("mkdtemp");
@@ -1476,4 +1525,5 @@ TEST_MAIN({
 	RUN(disarm_of_a_bare_instance_only_removes_it);
 	RUN(disarm_halts_then_removes_the_instance);
 	RUN(arm_hands_the_network_identity_to_the_successor);
+	RUN(arm_shares_the_default_route_interface_with_standby_services);
 })

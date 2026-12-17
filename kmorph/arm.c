@@ -25,6 +25,7 @@
 #include "kmorph/memblock.h"
 #include "kmorph/netsnap.h"
 #include "kmorph/screen.h"
+#include "kmorph/stlink.h"
 #include "kmorph/uart.h"
 #include "kmorph/vmlinux.h"
 #include "arm.h"
@@ -63,6 +64,7 @@ const struct arm_hooks arm_default_hooks = {
 	.pool_claim_path = POOL_CLAIM_PATH,
 	.net_snapshot = net_snapshot,
 	.mountinfo_path = MOUNTINFO_PATH,
+	.link = &link_default_env,
 };
 
 static bool strlist_has(const struct strlist *l, const char *s)
@@ -431,7 +433,7 @@ static int build_host_tree(const struct kmorph_config *cfg, const struct arm_hoo
 
 static int create_instance(const struct kmorph_config *cfg, const struct cpulist *machine,
 			   const char *name, const struct mkfs *fs, const struct arm_hooks *h,
-			   const struct screen *screen)
+			   const struct screen *screen, size_t nets)
 {
 	struct strlist platform;
 	struct host_tree ht;
@@ -444,7 +446,7 @@ static int create_instance(const struct kmorph_config *cfg, const struct cpulist
 	if (ret)
 		return ret;
 	ret = dt_build_instance_create(name, &cfg->cpus, cfg->memory, &cfg->devices,
-				       &platform, &ht, screen, 0, &dtbo, &len);
+				       &platform, &ht, screen, nets, &dtbo, &len);
 	host_tree_free(&ht);
 	if (ret)
 		return ret;
@@ -694,24 +696,34 @@ bool arm_memory_fits(uint64_t memory, size_t image_len)
  * The successor gives the NICs it adopts the addresses and routes they
  * have now; a NIC it owns from boot is not the predecessor's to describe.
  */
-static int add_network(const struct kmorph_config *cfg, const struct arm_hooks *h,
-		       struct cpio *extra)
+static char *network_identity(const struct kmorph_config *cfg, const struct arm_hooks *h)
 {
 	char *text = NULL;
 	int ret;
 
 	if (!h->net_snapshot)
-		return 0;
+		return NULL;
 	ret = h->net_snapshot(&cfg->devices, &text);
 	if (ret < 0) {
 		log_warn("no network identity for the successor: %s", strerror(-ret));
-		return 0;
+		return NULL;
 	}
 	if (ret > 0)
 		log_info("network identity of %d interfaces handed to the successor", ret);
-	ret = cpio_add_file(extra, NETSNAP_PATH, text, strlen(text), 0644);
-	free(text);
-	return ret;
+	return text;
+}
+
+static int add_network(const char *net_text, const struct link_plan *plan, struct cpio *extra)
+{
+	char text[STLINK_TEXT_MAX];
+	int ret = 0;
+
+	if (net_text)
+		ret = cpio_add_file(extra, NETSNAP_PATH, net_text, strlen(net_text), 0644);
+	if (ret || !plan->link.count)
+		return ret;
+	ret = stlink_format(&plan->link, text, sizeof(text));
+	return ret < 0 ? ret : cpio_add_file(extra, STLINK_PATH, text, ret, 0644);
 }
 
 /*
@@ -719,7 +731,8 @@ static int add_network(const struct kmorph_config *cfg, const struct arm_hooks *
  * takes a cpio header only at a 4-byte aligned offset and skips zeros
  * to reach one, so an image of odd length is padded.
  */
-static int successor_initrd(const struct kmorph_config *cfg, const struct arm_hooks *h)
+static int successor_initrd(const struct kmorph_config *cfg, const struct arm_hooks *h,
+			    const char *net_text, const struct link_plan *plan)
 {
 	static const char zeros[3];
 	struct cpio extra = CPIO_INIT;
@@ -740,7 +753,7 @@ static int successor_initrd(const struct kmorph_config *cfg, const struct arm_ho
 			 (unsigned long long)cfg->memory >> 20, len >> 20);
 	ret = cpio_add_file(&extra, KMORPH_CONFIG_PATH, cfg->text, strlen(cfg->text), 0644);
 	if (!ret)
-		ret = add_network(cfg, h, &extra);
+		ret = add_network(net_text, plan, &extra);
 	if (!ret)
 		ret = cpio_finish(&extra);
 	if (ret)
@@ -951,11 +964,12 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 	    const struct arm_hooks *h)
 {
 	static struct daxmounts dax;
+	static struct link_plan plan;
 	struct kmorph_config resolved;
 	struct cpulist machine, cpus = { NULL, 0 };
 	struct screen screen, *shown = NULL;
 	struct strlist devices;
-	char earlycon[128];
+	char earlycon[128], *net_text = NULL;
 	uint32_t id;
 	int initrd_fd = -1, ret;
 
@@ -996,12 +1010,19 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 	ret = collect_daxfs(cfg, fs, h, &dax);
 	if (ret)
 		goto out;
-	initrd_fd = successor_initrd(cfg, h);
+	net_text = network_identity(cfg, h);
+	memset(&plan, 0, sizeof(plan));
+	if (h->link) {
+		ret = link_plan(cfg, net_text, h->link, &plan);
+		if (ret)
+			goto out;
+	}
+	initrd_fd = successor_initrd(cfg, h, net_text, &plan);
 	if (initrd_fd < 0) {
 		ret = initrd_fd;
 		goto out;
 	}
-	ret = create_instance(cfg, &machine, name, fs, h, shown);
+	ret = create_instance(cfg, &machine, name, fs, h, shown, plan.link.count);
 	if (ret)
 		goto out;
 	ret = mkfs_instance_id(fs, name, &id);
@@ -1010,6 +1031,8 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 		goto out;
 	}
 	log_info("instance %s created with id %u", name, id);
+	if (plan.link.count)
+		link_attach(name, &plan, h->link);
 
 	ret = load_and_exec(cfg, h, id, initrd_fd, earlycon, &dax);
 	if (ret) {
@@ -1020,6 +1043,7 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 out:
 	if (initrd_fd >= 0)
 		close(initrd_fd);
+	free(net_text);
 	strlist_free(&devices);
 	cpulist_free(&cpus);
 	cpulist_free(&machine);
@@ -1057,6 +1081,8 @@ int disarm_run(const char *name, const struct mkfs *fs, const struct arm_hooks *
 		}
 	}
 
+	if (h->link)
+		link_detach(name, h->link);
 	ret = dt_build_instance_remove(name, &dtbo, &len);
 	if (ret)
 		return ret;
