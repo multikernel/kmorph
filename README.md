@@ -66,7 +66,10 @@ directly and needs no other tool.
   kernel image is a compressed bzImage rather than an ELF vmlinux.
 - For [standby services](#standby-services): dracut and erofs-utils on the
   predecessor, and a successor kernel with `CONFIG_EROFS_FS=y` and
-  `CONFIG_EROFS_FS_BACKED_BY_FILE=y`.
+  `CONFIG_EROFS_FS_BACKED_BY_FILE=y`. For them to serve before the
+  takeover, a predecessor kernel whose `mk_vnet` takes
+  `IFLA_MK_VNET_LOWER` and `IFLA_MK_VNET_DRAIN`, and a successor kernel
+  with `CONFIG_VIRTIO_NET=y`.
 
 ## Building
 
@@ -190,7 +193,8 @@ ExecStartPre=/usr/local/bin/quiesce-store
 way to upgrade.
 
 `kmorph upgrade` refuses when no successor is armed, or when another kernel
-runs under this one and would lose its host. Otherwise it sends kmorphd the
+runs under this one and would lose its host. Otherwise it
+[drains](#serving-before-the-takeover) the standby services, sends kmorphd the
 latest network identity, syncs, and freezes every writable filesystem on a
 block device, so that the successor mounts them with nothing in flight and
 no journal to replay. It then asks kmorphd to take over.
@@ -226,6 +230,7 @@ else has a default. `kmorph.conf.example` lists every key.
 | `modules` | | Kernel modules the distro image builders add to the successor image, comma separated: the vsock transport when it is a module, drivers for devices in `devices`. Ignored with `initrd`, whose image carries its own. |
 | `standby` | | systemd units the successor runs before the takeover, comma separated. See [Standby services](#standby-services). |
 | `standby_files` | | Further files or directories the standby image carries, such as plugins from a package other than the unit's. |
+| `standby_interfaces` | the interface holding the default route | Network interfaces whose addresses the standby services share before the takeover, comma separated. See [Serving before the takeover](#serving-before-the-takeover). |
 | `daxfs` | `all` | The DAXFS filesystems kept through the takeover: `all` that are mounted, `none`, or the ones at these mount points, comma separated. See [Files that outlive the kernel](#files-that-outlive-the-kernel). |
 | `network_root` | `no` | `yes` when the root is on the network, so that the successor image keeps dracut's own networking to mount it. Otherwise kmorphd alone brings the network up until the disk's network manager takes it over. |
 | `console` | | Serial line that shows the successor's kernel messages, e.g. `ttyS0` or `ttyAMA0`, or `tty0` for the screen, see [Successor console](#successor-console). |
@@ -339,12 +344,13 @@ everything the packages of the unit and its main program ship, `/etc`, and
 `standby_files`, packed as an EROFS image beside kmorphd.
 
 kmorphd, as the successor's init, mounts the image under a writable layer
-in memory, makes it the root, allows `ip_nonlocal_bind`, and forks: PID 1
-becomes the image's systemd, which brings up the standby services, and the
-child goes on probing the predecessor without a gap. The successor owns no
-disk and no NIC at this point, so a standby service must start without
-either: it binds its ports, the machine's addresses included, and what it
-writes stays in memory.
+in memory, makes it the root, brings up the
+[standby link](#serving-before-the-takeover), and forks: PID 1 becomes the
+image's systemd, which brings up the standby services, and the child goes
+on probing the predecessor without a gap. The successor owns no disk and
+no NIC at this point, so a standby service must start without either: it
+binds its ports on the machine's addresses, and what it writes stays in
+memory. Without a link kmorphd allows `ip_nonlocal_bind` for that.
 
 At the takeover, a path unit on `/run/kmorph/taken-over` starts
 `kmorph-switch.service`, which mounts the root named by `root=` on the
@@ -355,9 +361,9 @@ stopped, and they are reloaded so they reopen their logs on the disk.
 
 Constraints:
 
-- A standby service must neither write state that has to persist nor reach
-  the network before the takeover. kmorph cannot check that, and the
-  service should not be one that does.
+- A standby service must not write state that has to persist before the
+  takeover. kmorph cannot check that, and the service should not be one
+  that does.
 - A unit that runs in a mount namespace of its own (`PrivateTmp=`,
   `ProtectSystem=` and the like) is not reached by `pivot_root`.
   the image build warns about it and `kmorph-switch` restarts it after the
@@ -369,6 +375,24 @@ Constraints:
 The image is a snapshot of the files it copied, which it records in
 `successor.img.files`; `kmorph arm` rebuilds it when one of them changes,
 and `kmorph status` says which.
+
+### Serving before the takeover
+
+The standby services can share the machine's addresses with the
+predecessor, so that an upgrade moves connections across instead of
+cutting them. For each interface in `standby_interfaces` the successor
+gets a virtio-net link, `kmorph-<interface>`, with that interface's
+addresses, and the predecessor's `mk_vnet` hands it every packet no socket
+of the predecessor owns. The two kernels take local ports from disjoint
+ranges until the takeover.
+
+`kmorph upgrade` sends every new connection to the successor, lets the
+predecessor's pending ones be accepted, then stops the `standby` units
+here; their open connections finish before the handover. Meanwhile no
+service of the predecessor gets new connections on these interfaces.
+
+When the predecessor's kernel cannot steer, the services wait for the
+takeover as above. `kmorph status` says which.
 
 ## Network identity
 
