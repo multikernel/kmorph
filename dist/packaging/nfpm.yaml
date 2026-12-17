@@ -30,6 +30,9 @@ contents:
   - src: @ROOT@/etc/kmorph/
     dst: /etc/kmorph/
     type: tree
+  - src: @ROOT@/usr/lib/udev/rules.d/
+    dst: /usr/lib/udev/rules.d/
+    type: tree
   - src: @ROOT@/usr/lib/kernel/install.d/
     dst: /usr/lib/kernel/install.d/
     type: tree
