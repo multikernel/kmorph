@@ -165,7 +165,8 @@ static int parse_link(struct netsnap *s, const char *pci, const char *rest)
 		return -EINVAL;
 	l = &s->links[s->count++];
 	memset(l, 0, sizeof(*l));
-	snprintf(l->pci, sizeof(l->pci), "%s", pci);
+	/* Checked to fit above, which gcc 9 does not see through snprintf() */
+	memcpy(l->pci, pci, strlen(pci) + 1);
 	snprintf(l->name, sizeof(l->name), "%s", name);
 	for (i = 0; i < 6; i++)
 		l->mac[i] = m[i];
