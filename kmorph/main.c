@@ -47,6 +47,8 @@ static int status_run(const struct kmorph_config *cfg, const char *name, const s
 	if (mkfs_instance_status(fs, name, status, sizeof(status)))
 		snprintf(status, sizeof(status), "unknown");
 	printf("successor: %s (instance %s, id %u)\n", status, name, id);
+	if (cfg->standby.count)
+		link_describe(name, &link_default_env, stdout);
 
 	ret = ask_daemon(id, &reply);
 	if (ret) {

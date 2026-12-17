@@ -1436,7 +1436,7 @@ static int fake_routed_snapshot(const struct strlist *skip, char **text)
 static void arm_shares_the_default_route_interface_with_standby_services(void)
 {
 	char state[PATH_MAX];
-	struct link_env env = { fake_link_talk, fake_link_ifindex, sysfs, state, NULL };
+	struct link_env env = { fake_link_talk, fake_link_ifindex, sysfs, sysfs, state, NULL };
 	struct arm_hooks h = hooks;
 	struct mkfs fs = { sysfs };
 	struct cpio_entry e;
