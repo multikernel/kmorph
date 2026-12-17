@@ -444,7 +444,7 @@ static int create_instance(const struct kmorph_config *cfg, const struct cpulist
 	if (ret)
 		return ret;
 	ret = dt_build_instance_create(name, &cfg->cpus, cfg->memory, &cfg->devices,
-				       &platform, &ht, screen, &dtbo, &len);
+				       &platform, &ht, screen, 0, &dtbo, &len);
 	host_tree_free(&ht);
 	if (ret)
 		return ret;
