@@ -98,6 +98,10 @@ static int config_set(struct kmorph_config *c, const char *key, const char *valu
 		strlist_free(&c->standby);
 		return *value ? parse_strlist(value, &c->standby) : 0;
 	}
+	if (!strcmp(key, "standby_interfaces")) {
+		strlist_free(&c->standby_interfaces);
+		return *value ? parse_strlist(value, &c->standby_interfaces) : 0;
+	}
 	if (!strcmp(key, "standby_files")) {
 		strlist_free(&c->standby_files);
 		return *value ? parse_strlist(value, &c->standby_files) : 0;
@@ -228,6 +232,7 @@ void config_free(struct kmorph_config *c)
 	strlist_free(&c->modules);
 	strlist_free(&c->standby);
 	strlist_free(&c->standby_files);
+	strlist_free(&c->standby_interfaces);
 	strlist_free(&c->daxfs);
 	free(c->dump);
 	free(c->console);

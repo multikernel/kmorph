@@ -55,6 +55,13 @@ memory  = 512MB
 # Further paths the standby image carries.
 #standby_files = /usr/lib64/nginx/modules
 
+# The interfaces whose addresses the standby services share with this
+# kernel, comma separated. A connection goes to whichever kernel has a
+# socket for it, so the old copy of a service drains while the new one
+# takes what it no longer listens for. Default: the interface holding
+# the default route.
+#standby_interfaces = enp1s0
+
 # The DAXFS filesystems kept through the takeover: all that are mounted,
 # none, or the ones mounted at these points. kmorph arm fails when one
 # named here cannot be kept.

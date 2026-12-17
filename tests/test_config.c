@@ -190,6 +190,11 @@ static void standby_lists_units_and_files(void)
 	CHECK_STREQ(c.standby.items[1], "haproxy.service");
 	CHECK_EQ(c.standby_files.count, 1);
 	CHECK_STREQ(c.standby_files.items[0], "/usr/lib64/nginx/modules");
+	CHECK_EQ(c.standby_interfaces.count, 0);
+	config_free(&c);
+	CHECK_EQ(config_parse("standby_interfaces = enp1s0, bond0.10\n", &c, err, sizeof(err)), 0);
+	CHECK_EQ(c.standby_interfaces.count, 2);
+	CHECK_STREQ(c.standby_interfaces.items[1], "bond0.10");
 	config_free(&c);
 }
 
