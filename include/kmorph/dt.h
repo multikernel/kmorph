@@ -22,13 +22,13 @@
  * are platform device names listed in the instance's resources, which is
  * what lets the spawn register them. host_tree, when given, becomes the
  * multikernel,host-tree node of the instance's chosen node, and screen
- * its framebuffer node.
+ * its framebuffer node. nets is the number of virtio-net devices.
  */
 int dt_build_instance_create(const char *name, const struct cpulist *cpus,
 			     uint64_t memory_bytes, const struct strlist *devices,
 			     const struct strlist *platform_devices,
 			     const struct host_tree *host_tree,
-			     const struct screen *screen,
+			     const struct screen *screen, size_t nets,
 			     void **dtbo, size_t *len);
 
 /* A devices node of PCI functions, in the form the pool baseline uses. */

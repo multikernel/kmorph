@@ -45,6 +45,8 @@ static int overlay_end(void *fdt)
 	return fdt_end_node(fdt);	/* root */
 }
 
+#define VIRTIO_ID_NET	1
+
 struct instance_args {
 	const char *name;
 	const struct cpulist *cpus;
@@ -53,6 +55,7 @@ struct instance_args {
 	const struct strlist *platform_devices;
 	const struct host_tree *host_tree;
 	const struct screen *screen;
+	size_t nets;
 };
 
 static int emit_platform_device_nodes(void *fdt, const struct strlist *names);
@@ -83,6 +86,24 @@ static int emit_device_add(void *fdt, int fragment, const char *target,
 	return fragment_end(fdt);
 }
 
+/* The kernel serves each with mk_vnet, as mk-<name>-<index> on this side */
+static int emit_virtio_nets(void *fdt, size_t nets)
+{
+	size_t i;
+
+	TRY(fdt_begin_node(fdt, "virtio"));
+	for (i = 0; i < nets; i++) {
+		char node[32];
+
+		snprintf(node, sizeof(node), "net%zu", i);
+		TRY(fdt_begin_node(fdt, node));
+		TRY(fdt_property_u32(fdt, "device-id", VIRTIO_ID_NET));
+		TRY(fdt_property_u32(fdt, "queues", 2));
+		TRY(fdt_end_node(fdt));
+	}
+	return fdt_end_node(fdt);
+}
+
 static int build_instance_create(void *fdt, void *arg)
 {
 	const struct instance_args *a = arg;
@@ -95,6 +116,8 @@ static int build_instance_create(void *fdt, void *arg)
 	TRY(fdt_property_u64(fdt, "memory-bytes", a->memory_bytes));
 	if (a->platform_devices && a->platform_devices->count)
 		TRY(emit_platform_devices(fdt, a->platform_devices));
+	if (a->nets)
+		TRY(emit_virtio_nets(fdt, a->nets));
 	TRY(fdt_end_node(fdt));	/* resources */
 	TRY(fdt_begin_node(fdt, "chosen"));
 	/*
@@ -130,11 +153,11 @@ int dt_build_instance_create(const char *name, const struct cpulist *cpus,
 			     uint64_t memory_bytes, const struct strlist *devices,
 			     const struct strlist *platform_devices,
 			     const struct host_tree *host_tree,
-			     const struct screen *screen,
+			     const struct screen *screen, size_t nets,
 			     void **dtbo, size_t *len)
 {
 	struct instance_args a = { name, cpus, memory_bytes, devices, platform_devices,
-				   host_tree, screen };
+				   host_tree, screen, nets };
 
 	if (!cpus->count || !memory_bytes)
 		return -EINVAL;
