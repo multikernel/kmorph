@@ -1,11 +1,50 @@
 #!/bin/sh
-# NetworkManager leaves an interface it finds configured as an external
-# one and renews no lease for it. The interfaces kmorphd restored are to
-# be configured as on any boot, which keeps their addresses.
+# NetworkManager takes an interface it finds configured over without
+# touching it when it knows the connection behind it, which it keeps in
+# /run across its own restarts; otherwise it leaves a DHCP interface as
+# an external one and renews no lease for it. A successor starts with an
+# empty /run, so name the profile each restored DHCP interface runs.
+# Re-activating the interface instead would take its addresses off for a
+# moment, which is the fallback when no single profile is the one.
 set -e
+
+# The UUIDs of the DHCP profiles that would bring up interface $1, MAC $2
+profiles() {
+	for f in /etc/NetworkManager/system-connections/* \
+		 /usr/lib/NetworkManager/system-connections/*.nmconnection; do
+		[ -f "$f" ] || continue
+		awk -v dev="$1" -v mac="$2" '
+			/^\[/ { sect = $0; next }
+			/=/ {
+				k = $0; sub(/[ \t]*=.*/, "", k)
+				v = $0; sub(/^[^=]*=[ \t]*/, "", v)
+			}
+			sect == "[connection]" && k == "uuid" { uuid = v }
+			sect == "[connection]" && k == "interface-name" { name = v }
+			sect == "[connection]" && k == "autoconnect" { auto = v }
+			(sect == "[ethernet]" || sect == "[802-3-ethernet]") && k == "mac-address" { hw = tolower(v) }
+			sect == "[ipv4]" && k == "method" { method = v }
+			END {
+				if (uuid != "" && auto != "false" && (method == "" || method == "auto") &&
+				    (name != "" || hw != "") && (name == "" || name == dev) &&
+				    (hw == "" || hw == mac))
+					print uuid
+			}' "$f"
+	done
+}
+
 match=
+mkdir -p /run/NetworkManager/devices
 while read -r dev; do
-	match="${match:+$match,}interface-name:$dev"
+	[ -e "/sys/class/net/$dev/ifindex" ] || continue
+	ip -o -4 addr show dev "$dev" | grep -q dynamic || continue
+	state=/run/NetworkManager/devices/$(cat "/sys/class/net/$dev/ifindex")
+	uuid=$(profiles "$dev" "$(cat "/sys/class/net/$dev/address")")
+	if [ -n "$uuid" ] && [ "$(echo "$uuid" | wc -l)" -eq 1 ] && [ ! -e "$state" ]; then
+		printf '[device]\nmanaged=true\nconnection-uuid=%s\n' "$uuid" > "$state"
+	else
+		match="${match:+$match,}interface-name:$dev"
+	fi
 done < /run/kmorph/network-restored
 [ -n "$match" ] || exit 0
 mkdir -p /run/NetworkManager/conf.d

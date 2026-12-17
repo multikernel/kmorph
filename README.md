@@ -419,10 +419,16 @@ configured, and has to configure them as on any boot to take their leases
 over; a DHCP server hands the same client the same address, so the address
 never goes away. systemd-networkd does that by default. NetworkManager
 instead leaves configured interfaces alone as external ones and renews no
-lease on them; `kmorph-nm-handback.service`, enabled on a NetworkManager
-host, runs before it only when kmorphd restored interfaces
-(`/run/kmorph/network-restored`) and gives it a runtime drop-in with
-`keep-configuration=no` for just those interfaces.
+lease on them, unless it knows the connection behind each, which it keeps
+in `/run`. `kmorph-nm-handback.service`, enabled on a NetworkManager host,
+runs before it only when kmorphd restored interfaces
+(`/run/kmorph/network-restored`) and names, for each DHCP interface, the
+one profile in `/etc/NetworkManager/system-connections` or
+`/usr/lib/NetworkManager/system-connections` that brings it up:
+NetworkManager then takes the interface over as after a restart of its
+own, without touching its addresses, and renews the lease. An interface
+with no single such profile gets `keep-configuration=no` instead, which
+renews the lease too but takes the addresses off for a moment.
 
 A physical NIC still renegotiates its link after the reset that
 `reset_devices` gives it, which can take a second or more.
