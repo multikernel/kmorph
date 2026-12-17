@@ -26,9 +26,25 @@ int rtnl_req_attr(struct rtnl_req *r, uint16_t type, const void *data, size_t le
 		return -E2BIG;
 	a->rta_type = type;
 	a->rta_len = alen;
-	memcpy((unsigned char *)a + ALIGN4(sizeof(*a)), data, len);
+	if (len)
+		memcpy((unsigned char *)a + ALIGN4(sizeof(*a)), data, len);
 	r->hdr.nlmsg_len += ALIGN4(alen);
 	return 0;
+}
+
+int rtnl_req_nest(struct rtnl_req *r, uint16_t type)
+{
+	int nest = r->hdr.nlmsg_len;
+	int ret = rtnl_req_attr(r, type | NLA_F_NESTED, NULL, 0);
+
+	return ret ? ret : nest;
+}
+
+void rtnl_req_nest_end(struct rtnl_req *r, int nest)
+{
+	struct rtattr *a = (struct rtattr *)(r->buf + nest);
+
+	a->rta_len = r->hdr.nlmsg_len - nest;
 }
 
 void *rtnl_body(const struct nlmsghdr *h)
