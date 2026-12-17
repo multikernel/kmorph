@@ -38,6 +38,7 @@
 #include "init.h"
 #include "ops.h"
 #include "standby.h"
+#include "standby_link.h"
 #include "takeover.h"
 
 #define container_of(ptr, type, member) \
@@ -235,6 +236,8 @@ static int answer_network(struct daemon *d, const char *text, char *reply, size_
 	}
 	if (netsnap_parse(text, &next))
 		return request_format_network_reply("malformed", reply, len);
+	if (d->ops.env.standby_link)
+		standby_link_refresh(d->ops.env.link_env, d->ops.env.standby_link, &network, &next);
 	network = next;
 	d->ops.env.network = &network;
 	/* A restarted kmorphd picks the latest identity up from here */
@@ -424,6 +427,7 @@ static const struct netsnap *load_network(void)
 static int daemon_setup(struct daemon *d)
 {
 	static struct takeover_ops tk_ops;
+	static struct stlink link;
 	struct ops_env env = {
 		.devtree_root = DEVTREE_ROOT,
 		.sysfs_root = MKFS_ROOT,
@@ -437,6 +441,7 @@ static int daemon_setup(struct daemon *d)
 		.network = load_network(),
 		.net_env = &netsnap_default_env,
 		.net_restored_path = STATE_DIR "/network-restored",
+		.link_env = &standby_link_default_env,
 		.next_memory = d->cfg.memory,
 		.pool_claim_path = POOL_CLAIM_PATH,
 		.cmdline_path = "/proc/cmdline",
@@ -453,6 +458,8 @@ static int daemon_setup(struct daemon *d)
 		log_err("cannot mount %s: %s", MKFS_ROOT, strerror(-ret));
 		return ret;
 	}
+	if (!standby_link_load(STANDBY_LINK, &link))
+		env.standby_link = &link;
 	ret = ops_init(&d->ops, &env);
 	if (ret)
 		return ret;
