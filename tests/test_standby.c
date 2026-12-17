@@ -41,10 +41,12 @@ static int fake_write(const char *path, const char *text) { return note("write %
 static int fake_fork(void) { note("fork%s%s;", "", ""); return fork_result; }
 static int fake_exec(const char *path) { note("exec %s%s;", path, ""); return -ENOENT; }
 static void fake_idle(void) { note("idle%s%s;", "", ""); }
+static int link_result;
+static int fake_link_up(void) { note("link_up%s%s;", "", ""); return link_result; }
 
 static const struct standby_env env = {
 	fake_mount, fake_umount, fake_mkdir, fake_copy, fake_chdir, fake_chroot, fake_write,
-	fake_fork, fake_exec, fake_idle,
+	fake_fork, fake_exec, fake_link_up, fake_idle,
 };
 
 static void run(const char *fail, int err)
@@ -53,6 +55,7 @@ static void run(const char *fail, int err)
 	fail_at = fail;
 	fail_err = err;
 	fork_result = 1;
+	link_result = -ENOENT;
 }
 
 static void the_image_becomes_the_root_before_its_init_runs(void)
@@ -65,12 +68,22 @@ static void the_image_becomes_the_root_before_its_init_runs(void)
 		    "mount /standby.erofs /run/kmorph/root/image;mount overlay /standby;"
 		    "copy /etc/kmorph/kmorph.conf /run/kmorph/kmorph.conf;"
 		    "copy /etc/kmorph/network /run/kmorph/network;"
+		    "copy /etc/kmorph/standby-link /run/kmorph/standby-link;"
 		    "move /proc /standby/proc;move /sys /standby/sys;"
 		    "move /dev /standby/dev;move /run /standby/run;"
-		    "chdir /standby;move . /;chroot .;chdir /;"
+		    "chdir /standby;move . /;chroot .;chdir /;link_up;"
 		    "write /proc/sys/net/ipv4/ip_nonlocal_bind 1;"
 		    "write /proc/sys/net/ipv6/ip_nonlocal_bind 1;"
 		    "fork;exec /sbin/init;idle;");
+}
+
+static void services_on_a_live_link_bind_only_their_own_addresses(void)
+{
+	run(NULL, 0);
+	link_result = 0;
+	CHECK_EQ(standby_enter(&env, "/etc/kmorph/kmorph.conf"), -ENOENT);
+	CHECK(strstr(trace, "chroot .;chdir /;link_up;fork;"));
+	CHECK(!strstr(trace, "nonlocal"));
 }
 
 static void the_child_goes_on_as_kmorphd(void)
@@ -147,6 +160,7 @@ static void a_root_that_cannot_move_puts_every_filesystem_back(void)
 
 TEST_MAIN({
 	RUN(the_image_becomes_the_root_before_its_init_runs);
+	RUN(services_on_a_live_link_bind_only_their_own_addresses);
 	RUN(the_child_goes_on_as_kmorphd);
 	RUN(without_a_fork_kmorphd_stays_init_in_the_image);
 	RUN(an_image_that_does_not_mount_changes_nothing);

@@ -24,6 +24,8 @@ struct standby_env {
 	int (*write)(const char *path, const char *text);
 	int (*fork)(void);
 	int (*exec)(const char *path);
+	/* 0 when the standby services share the predecessor's addresses */
+	int (*link_up)(void);
 	/* Never returns but in tests: what PID 1 does when its init cannot run */
 	void (*idle)(void);
 };

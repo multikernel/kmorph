@@ -10,6 +10,8 @@
 
 #include "kmorph/memblock.h"
 #include "kmorph/netsnap.h"
+#include "kmorph/stlink.h"
+#include "standby_link.h"
 
 /*
  * The takeover operations bound to the kernel interfaces. Every path the
@@ -29,6 +31,8 @@ struct ops_env {
 	const struct netsnap *network;	/* identity of the NICs to adopt; NULL: none */
 	const struct netsnap_env *net_env;
 	const char *net_restored_path;	/* lists the interfaces put back, for the network manager */
+	const struct stlink *standby_link;	/* NULL: the standby services had none */
+	const struct standby_link_env *link_env;
 	uint64_t next_memory;		/* the memory of a successor armed from here; 0: none */
 	const char *pool_claim_path;	/* where the memory kept for its pool is recorded */
 	const char *cmdline_path;	/* this kernel's command line, for the DAXFS regions; NULL: none */

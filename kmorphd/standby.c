@@ -10,7 +10,9 @@
 #include "kmorph/file.h"
 #include "kmorph/log.h"
 #include "kmorph/netsnap.h"
+#include "kmorph/stlink.h"
 #include "standby.h"
+#include "standby_link.h"
 
 static const char *const pseudo_fs[] = { "/proc", "/sys", "/dev", "/run" };
 #define N_PSEUDO (sizeof(pseudo_fs) / sizeof(pseudo_fs[0]))
@@ -77,6 +79,26 @@ static int sys_exec(const char *path)
 	return -errno;
 }
 
+static int sys_link_up(void)
+{
+	struct netsnap *s = calloc(1, sizeof(*s));
+	struct stlink l;
+	char *text = NULL;
+	int ret = standby_link_load(STANDBY_LINK, &l);
+
+	if (!ret && !s)
+		ret = -ENOMEM;
+	if (!ret)
+		ret = file_read_string(STANDBY_NETWORK, &text);
+	if (!ret)
+		ret = netsnap_parse(text, s);
+	if (!ret)
+		ret = standby_link_up(&standby_link_default_env, &l, s);
+	free(text);
+	free(s);
+	return ret;
+}
+
 static void sys_idle(void)
 {
 	for (;;)
@@ -86,7 +108,7 @@ static void sys_idle(void)
 
 const struct standby_env standby_default_env = {
 	sys_mount, sys_umount, sys_mkdir, sys_copy, sys_chdir, sys_chroot, sys_write,
-	sys_fork, sys_exec, sys_idle,
+	sys_fork, sys_exec, sys_link_up, sys_idle,
 };
 
 static void moved_path(char *buf, size_t len, const char *fs)
@@ -165,7 +187,7 @@ static int mount_root(const struct standby_env *env)
 	return ret;
 }
 
-/* Standby services bind the machine's addresses before the successor owns a NIC. */
+/* Without a link standby services still bind the machine's addresses, to serve from the takeover. */
 static void allow_nonlocal_bind(const struct standby_env *env)
 {
 	int ret = env->write("/proc/sys/net/ipv4/ip_nonlocal_bind", "1");
@@ -194,6 +216,9 @@ int standby_enter(const struct standby_env *env, const char *config_path)
 	ret = env->copy(NETSNAP_PATH, STANDBY_NETWORK);
 	if (ret && ret != -ENOENT)
 		log_warn("standby: cannot copy %s: %s", NETSNAP_PATH, strerror(-ret));
+	ret = env->copy(STLINK_PATH, STANDBY_LINK);
+	if (ret && ret != -ENOENT)
+		log_warn("standby: cannot copy %s: %s", STLINK_PATH, strerror(-ret));
 
 	ret = move_pseudo_fs(env);
 	if (ret)
@@ -205,7 +230,8 @@ int standby_enter(const struct standby_env *env, const char *config_path)
 		goto unmount;
 	}
 
-	allow_nonlocal_bind(env);
+	if (env->link_up())
+		allow_nonlocal_bind(env);
 
 	/* kmorphd goes on probing in the child while the image's init starts its services */
 	pid = env->fork();
