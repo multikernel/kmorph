@@ -68,8 +68,29 @@ static int parse_daxfs(const char *value, struct strlist *out)
 	return 0;
 }
 
+static struct strlist *config_list(struct kmorph_config *c, const char *key)
+{
+	if (!strcmp(key, "cmdline_drop"))
+		return &c->cmdline_drop;
+	if (!strcmp(key, "devices"))
+		return &c->devices;
+	if (!strcmp(key, "modules"))
+		return &c->modules;
+	if (!strcmp(key, "standby"))
+		return &c->standby;
+	if (!strcmp(key, "standby_files"))
+		return &c->standby_files;
+	if (!strcmp(key, "standby_interfaces"))
+		return &c->standby_interfaces;
+	if (!strcmp(key, "daxfs"))
+		return &c->daxfs;
+	return NULL;
+}
+
 static int config_set(struct kmorph_config *c, const char *key, const char *value)
 {
+	struct strlist *list;
+
 	if (!strcmp(key, "cpus")) {
 		cpulist_free(&c->cpus);
 		return *value ? parse_cpulist(value, &c->cpus) : 0;
@@ -82,33 +103,12 @@ static int config_set(struct kmorph_config *c, const char *key, const char *valu
 		return set_string(&c->initrd, value);
 	if (!strcmp(key, "cmdline"))
 		return set_string(&c->cmdline, value);
-	if (!strcmp(key, "cmdline_drop")) {
-		strlist_free(&c->cmdline_drop);
-		return *value ? parse_strlist(value, &c->cmdline_drop) : 0;
-	}
-	if (!strcmp(key, "devices")) {
-		strlist_free(&c->devices);
-		return *value ? parse_strlist(value, &c->devices) : 0;
-	}
-	if (!strcmp(key, "modules")) {
-		strlist_free(&c->modules);
-		return *value ? parse_strlist(value, &c->modules) : 0;
-	}
-	if (!strcmp(key, "standby")) {
-		strlist_free(&c->standby);
-		return *value ? parse_strlist(value, &c->standby) : 0;
-	}
-	if (!strcmp(key, "standby_interfaces")) {
-		strlist_free(&c->standby_interfaces);
-		return *value ? parse_strlist(value, &c->standby_interfaces) : 0;
-	}
-	if (!strcmp(key, "standby_files")) {
-		strlist_free(&c->standby_files);
-		return *value ? parse_strlist(value, &c->standby_files) : 0;
-	}
-	if (!strcmp(key, "daxfs")) {
-		strlist_free(&c->daxfs);
-		return *value ? parse_daxfs(value, &c->daxfs) : 0;
+	list = config_list(c, key);
+	if (list) {
+		strlist_free(list);
+		if (!*value)
+			return 0;
+		return list == &c->daxfs ? parse_daxfs(value, list) : parse_strlist(value, list);
 	}
 	if (!strcmp(key, "network_root"))
 		return set_bool(&c->network_root, value);
@@ -143,24 +143,34 @@ static char *trim(char *s)
 	return s;
 }
 
-static int config_parse_line(struct kmorph_config *c, char *line, int lineno,
-			     char *err, size_t errlen)
+/* 1 with key and value split out, 0 for a blank or comment line */
+static int config_split(char *line, char **key, char **value)
 {
-	char *key, *value, *eq;
-	int ret;
+	char *eq;
 
 	line = trim(line);
 	if (!*line || *line == '#')
 		return 0;
-
 	eq = strchr(line, '=');
-	if (!eq) {
-		snprintf(err, errlen, "line %d: expected key = value", lineno);
+	if (!eq)
 		return -EINVAL;
-	}
 	*eq = '\0';
-	key = trim(line);
-	value = trim(eq + 1);
+	*key = trim(line);
+	*value = trim(eq + 1);
+	return 1;
+}
+
+static int config_parse_line(struct kmorph_config *c, char *line, int lineno,
+			     char *err, size_t errlen)
+{
+	char *key, *value;
+	int ret;
+
+	ret = config_split(line, &key, &value);
+	if (ret == -EINVAL)
+		snprintf(err, errlen, "line %d: expected key = value", lineno);
+	if (ret <= 0)
+		return ret;
 
 	ret = config_set(c, key, value);
 	if (ret == -ENOENT)
@@ -219,6 +229,50 @@ int config_load(const char *path, struct kmorph_config *c, char *err, size_t err
 	ret = config_parse(text, c, err, errlen);
 	free(text);
 	return ret;
+}
+
+static bool config_known(const char *key)
+{
+	struct kmorph_config scratch;
+	int ret;
+
+	memset(&scratch, 0, sizeof(scratch));
+	ret = config_set(&scratch, key, "");
+	config_free(&scratch);
+	return ret != -ENOENT;
+}
+
+int config_print(const struct kmorph_config *c, const char *key, FILE *out)
+{
+	const struct strlist *list = config_list((struct kmorph_config *)c, key);
+	char *copy, *line, *next, *k, *v;
+	const char *found = NULL;
+	size_t i;
+
+	if (list) {
+		for (i = 0; i < list->count; i++)
+			fprintf(out, "%s%s", i ? " " : "", list->items[i]);
+		if (list->count)
+			fputc('\n', out);
+		return 0;
+	}
+	if (!config_known(key))
+		return -ENOENT;
+
+	copy = strdup(c->text);
+	if (!copy)
+		return -ENOMEM;
+	for (line = copy; line; line = next) {
+		next = strchr(line, '\n');
+		if (next)
+			*next++ = '\0';
+		if (config_split(line, &k, &v) == 1 && !strcmp(k, key))
+			found = v;
+	}
+	if (found && *found)
+		fprintf(out, "%s\n", found);
+	free(copy);
+	return 0;
 }
 
 void config_free(struct kmorph_config *c)

@@ -258,6 +258,7 @@ kmorph disarm  [--config PATH]
 kmorph status  [--config PATH]
 kmorph watch   [--config PATH]
 kmorph upgrade [--config PATH]
+kmorph config KEY [--config PATH]
 ```
 
 **image** rebuilds the successor image. `kmorph arm` builds it when it is
@@ -279,6 +280,10 @@ instance is named after the generation it starts: a host's successor is
 config is appended as a second cpio archive the kernel unpacks after the
 first, so the successor always boots with the config arm just read. With
 the image already built, the whole command takes about a second.
+
+**config** prints what the config sets KEY to, a list with spaces between
+its items, after checking the whole config. The image builders and units
+read the config through it.
 
 **disarm** halts the successor, unloads its image and removes the instance,
 returning its resources to the pool.

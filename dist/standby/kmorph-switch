@@ -86,7 +86,7 @@ systemctl restart systemd-remount-fs.service systemd-sysctl.service \
 # over it on a slow disk, with every logger waiting; nothing here needs it.
 systemctl restart --no-block systemd-journal-flush.service 2>/dev/null
 
-units=$(sed -n 's/^standby[[:space:]]*=[[:space:]]*//p' "$CONF" | tr ',' ' ')
+units=$(kmorph --config "$CONF" config standby)
 self=$(readlink /proc/self/ns/mnt)
 for unit in $units; do
 	pid=$(systemctl show --value -p MainPID "$unit")

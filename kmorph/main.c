@@ -64,11 +64,13 @@ static int status_run(const struct kmorph_config *cfg, const char *name, const s
 	return 0;
 }
 
-static const char *const verbs[] = { "image", "arm", "disarm", "status", "upgrade", "watch", "mount" };
+static const char *const verbs[] = { "image", "arm", "disarm", "status", "upgrade", "watch", "mount",
+				      "config" };
 
 static void usage(void)
 {
 	fprintf(stderr, "usage: kmorph <image|arm|disarm|status|upgrade|watch> [--config PATH]\n"
+			"       kmorph config KEY [--config PATH]\n"
 			"       kmorph --version\n");
 	exit(2);
 }
@@ -82,7 +84,7 @@ int main(int argc, char **argv)
 	};
 	struct kmorph_config cfg;
 	struct mkfs fs = { MKFS_ROOT };
-	const char *config_path = KMORPH_CONFIG_PATH, *verb;
+	const char *config_path = getenv(KMORPH_CONF_ENV) ?: KMORPH_CONFIG_PATH, *verb;
 	char err[128], name[32];
 	int c, ret;
 
@@ -93,9 +95,11 @@ int main(int argc, char **argv)
 		default: usage();
 		}
 	}
-	if (optind + 1 != argc)
+	if (optind == argc)
 		usage();
 	verb = argv[optind];
+	if (optind + 1 + !strcmp(verb, "config") != argc)
+		usage();
 	for (c = 0; c < (int)(sizeof(verbs) / sizeof(verbs[0])) && strcmp(verb, verbs[c]); c++)
 		;
 	if (c == (int)(sizeof(verbs) / sizeof(verbs[0])))
@@ -111,6 +115,12 @@ int main(int argc, char **argv)
 		return 1;
 	}
 	setenv(KMORPH_CONF_ENV, config_path, 1);
+	if (!strcmp(verb, "config")) {
+		ret = config_print(&cfg, argv[optind + 1], stdout);
+		if (ret == -ENOENT)
+			log_err("config: unknown key '%s'", argv[optind + 1]);
+		goto out;
+	}
 	if (!strcmp(verb, "image")) {
 		ret = image_run(&cfg);
 		goto out;

@@ -15,11 +15,8 @@
 IMAGE=/var/lib/kmorph/successor.img
 MANIFEST="$IMAGE.files"
 STAMP="$IMAGE.stamp"
-CONF=${KMORPH_CONF:-/etc/kmorph/kmorph.conf}
-export KMORPH_CONF="$CONF"
-
 conf_key() {
-	[ -f "$CONF" ] && sed -n "s/^$1[[:space:]]*=[[:space:]]*//p" "$CONF" | tail -1 | tr ',' ' '
+	kmorph config "$1"
 }
 
 mode=

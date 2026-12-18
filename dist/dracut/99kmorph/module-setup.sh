@@ -15,10 +15,9 @@ depends() {
 # Modules the config asks for: the vsock transport when it is one,
 # drivers for devices handed to the successor.
 installkernel() {
-	local conf=${KMORPH_CONF:-/etc/kmorph/kmorph.conf} mods
+	local mods
 
-	[ -f "$conf" ] || return 0
-	mods=$(sed -n 's/^modules[[:space:]]*=[[:space:]]*//p' "$conf" | tr ',' ' ')
+	mods=$(kmorph config modules)
 	[ -n "$mods" ] && hostonly='' instmods $mods
 	return 0
 }
