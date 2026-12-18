@@ -4,6 +4,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include "kmorph/parse.h"
 
@@ -44,6 +45,8 @@ struct kmorph_config {
 
 int config_parse(const char *text, struct kmorph_config *c, char *err, size_t errlen);
 int config_load(const char *path, struct kmorph_config *c, char *err, size_t errlen);
+/* What the config sets key to, a list with spaces between its items; -ENOENT for an unknown key */
+int config_print(const struct kmorph_config *c, const char *key, FILE *out);
 void config_free(struct kmorph_config *c);
 
 #endif

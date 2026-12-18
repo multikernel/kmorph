@@ -242,6 +242,45 @@ static void daxfs_is_all_none_or_mount_points(void)
 	CHECK(config_parse("daxfs = store\n", &c, err, sizeof(err)) < 0);
 }
 
+static void print(const struct kmorph_config *c, const char *key, char *out, size_t len, int want)
+{
+	FILE *f;
+
+	out[0] = '\0';
+	f = fmemopen(out, len, "w");
+	CHECK_EQ(config_print(c, key, f), want);
+	fclose(f);
+}
+
+static void print_gives_the_last_setting_and_lists_with_spaces(void)
+{
+	const char *text =
+		"  standby = nginx.service ,haproxy.service\n"
+		"kernel = /boot/vmlinuz-old\n"
+		"# kernel = /boot/vmlinuz-commented\n"
+		"kernel = /boot/vmlinuz-new\n"
+		"cmdline = console=ttyS0,115200\n"
+		"network_root = yes\n";
+	struct kmorph_config c;
+	char err[128], out[128];
+
+	CHECK_EQ(config_parse(text, &c, err, sizeof(err)), 0);
+	print(&c, "standby", out, sizeof(out), 0);
+	CHECK_STREQ(out, "nginx.service haproxy.service\n");
+	print(&c, "kernel", out, sizeof(out), 0);
+	CHECK_STREQ(out, "/boot/vmlinuz-new\n");
+	print(&c, "cmdline", out, sizeof(out), 0);
+	CHECK_STREQ(out, "console=ttyS0,115200\n");
+	print(&c, "network_root", out, sizeof(out), 0);
+	CHECK_STREQ(out, "yes\n");
+	print(&c, "modules", out, sizeof(out), 0);
+	CHECK_STREQ(out, "");
+	print(&c, "dump", out, sizeof(out), 0);
+	CHECK_STREQ(out, "");
+	print(&c, "bogus", out, sizeof(out), -ENOENT);
+	config_free(&c);
+}
+
 TEST_MAIN({
 	RUN(daxfs_is_all_none_or_mount_points);
 	RUN(defaults_apply_when_keys_are_absent);
@@ -259,4 +298,5 @@ TEST_MAIN({
 	RUN(standby_lists_units_and_files);
 	RUN(network_root_defaults_to_no);
 	RUN(reset_devices_defaults_to_yes);
+	RUN(print_gives_the_last_setting_and_lists_with_spaces);
 })
