@@ -7,4 +7,7 @@ Type=oneshot
 # one logs to /run from here on, and goes back if the handover fails.
 ExecStartPre=-/usr/bin/journalctl --relinquish-var
 ExecStart=/usr/bin/kmorph upgrade
+# How long the standby units' connections here may take to end; past it
+# the upgrade is aborted and they serve here again
+TimeoutStartSec=5min
 ExecStopPost=-/usr/bin/journalctl --flush

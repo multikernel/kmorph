@@ -379,8 +379,8 @@ and `kmorph status` says which.
 ### Serving before the takeover
 
 The standby services can share the machine's addresses with the
-predecessor, so that an upgrade moves connections across instead of
-cutting them. For each interface in `standby_interfaces` the successor
+predecessor, so that they take new connections before the takeover. For
+each interface in `standby_interfaces` the successor
 gets a virtio-net link, `kmorph-<interface>`, with that interface's
 addresses, and the predecessor's `mk_vnet` hands it every packet no socket
 of the predecessor owns. The two kernels take local ports from disjoint
@@ -388,8 +388,16 @@ ranges until the takeover.
 
 `kmorph upgrade` sends every new connection to the successor, lets the
 predecessor's pending ones be accepted, then stops the `standby` units
-here; their open connections finish before the handover. Meanwhile no
-service of the predecessor gets new connections on these interfaces.
+here. Meanwhile no service of the predecessor gets new connections on
+these interfaces, ssh included. A connection still here at the takeover
+is cut, while one in the successor only stalls through it, so the upgrade
+then waits for the connections the units leave open, such as sshd's
+sessions, on the ports nothing here listens on any more; `kmorph status`
+counts them meanwhile. The connection the upgrade itself was started
+over is not waited for. Nothing in kmorph bounds the wait:
+`kmorph-upgrade.service` gives up after its `TimeoutStartSec`, 5 minutes
+unless a drop-in says otherwise, and `kmorph upgrade` run by hand stops
+at `^C`. Either aborts the upgrade, and the units serve here again.
 
 When the predecessor's kernel cannot steer, the services wait for the
 takeover as above. `kmorph status` says which.
