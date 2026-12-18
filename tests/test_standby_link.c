@@ -9,7 +9,7 @@
 #include "standby_link.h"
 
 static char root[] = "/tmp/kmorph-test-stlink-XXXXXX";
-static char class_net[256], proc_net[256];
+static char class_net[256], proc_net[256], unbind[256];
 static char trace[2048];
 
 static int fake_talk(void *ctx, struct rtnl_req *r)
@@ -46,7 +46,7 @@ static time_t fake_now(void)
 }
 
 static const struct netsnap_env net = { NULL, fake_talk, fake_now, NULL };
-static struct standby_link_env env = { class_net, proc_net, &net, 0 };
+static struct standby_link_env env = { class_net, proc_net, &net, 0, unbind };
 
 static void mkdirs(const char *rel)
 {
@@ -135,21 +135,36 @@ static void too_few_links_leave_the_services_offline(void)
 	CHECK_STREQ(trace, "");
 }
 
-static void the_takeover_moves_the_addresses_to_the_nics(void)
+static void the_takeover_removes_the_links(void)
 {
 	static struct netsnap s;
 	struct stlink l;
-	char path[PATH_MAX], *ports = NULL;
+	char path[PATH_MAX], *ports = NULL, *last = NULL;
 
 	setup();
+	mkdirs("bus/platform/drivers/virtio_mk");
 	parse_link(&l, &s);
 	standby_link_down(&env, &l, &s);
-	CHECK_STREQ(trace, "deladdr 3;link 3 down;deladdr 4;link 4 down;");
+	CHECK_STREQ(trace, "");
+	CHECK_EQ(file_read_string(unbind, &last), 0);
+	CHECK_STREQ(last, "virtio@10f000");
+	free(last);
 	standby_link_all_ports(&env, &l);
 	snprintf(path, sizeof(path), "%s/ipv4/ip_local_port_range", proc_net);
 	CHECK_EQ(file_read_string(path, &ports), 0);
 	CHECK_STREQ(ports, "32768 60999");
 	free(ports);
+}
+
+static void links_that_stay_carry_no_addresses(void)
+{
+	static struct netsnap s;
+	struct stlink l;
+
+	setup();
+	parse_link(&l, &s);
+	standby_link_down(&env, &l, &s);
+	CHECK_STREQ(trace, "deladdr 3;link 3 down;deladdr 4;link 4 down;");
 }
 
 static void new_addresses_replace_the_old(void)
@@ -172,8 +187,10 @@ TEST_MAIN({
 	}
 	snprintf(class_net, sizeof(class_net), "%s/class/net", root);
 	snprintf(proc_net, sizeof(proc_net), "%s/net", root);
+	snprintf(unbind, sizeof(unbind), "%s/bus/platform/drivers/virtio_mk/unbind", root);
 	RUN(links_come_up_in_the_order_of_their_entries);
 	RUN(too_few_links_leave_the_services_offline);
-	RUN(the_takeover_moves_the_addresses_to_the_nics);
+	RUN(the_takeover_removes_the_links);
+	RUN(links_that_stay_carry_no_addresses);
 	RUN(new_addresses_replace_the_old);
 })
