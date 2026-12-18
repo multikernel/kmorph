@@ -77,22 +77,6 @@ static bool strlist_has(const struct strlist *l, const char *s)
 	return false;
 }
 
-/*
- * A login on the console needs the successor to drive the line, through
- * the legacy 8250 device; the kernel allows a spawn only listed platform
- * devices. Kernel messages alone go through earlycon and need none.
- */
-static void console_platform_devices(const struct kmorph_config *cfg, struct strlist *out)
-{
-	static char serial8250[] = "serial8250";
-	static char *names[] = { serial8250 };
-
-	out->items = names;
-	out->count = cfg->console_login ? 1 : 0;
-}
-
-static bool strlist_has(const struct strlist *l, const char *s);
-
 static size_t cpu_number(const struct cpulist *machine, uint64_t phys)
 {
 	size_t i;
@@ -105,17 +89,7 @@ static size_t cpu_number(const struct cpulist *machine, uint64_t phys)
 static int check_pool_fits(const struct pool_view *pool, const struct kmorph_config *cfg,
 			   const struct cpulist *machine)
 {
-	struct strlist platform;
 	size_t i;
-
-	console_platform_devices(cfg, &platform);
-	for (i = 0; i < platform.count; i++) {
-		if (!strlist_has(&pool->platform_devices, platform.items[i])) {
-			log_err("the pool holds no platform device %s; platform devices enter "
-				"the pool only with its baseline", platform.items[i]);
-			return -ENOENT;
-		}
-	}
 
 	for (i = 0; i < cfg->cpus.count; i++) {
 		if (!cpulist_has(&pool->free_cpus, cfg->cpus.ids[i])) {
@@ -159,13 +133,13 @@ static int lookup_devices(const struct kmorph_config *cfg, const char *pci_root,
 
 static int write_baseline(const struct kmorph_config *cfg, const struct mkfs *fs,
 			  uint64_t pool_bytes, const struct range *claim,
-			  const struct pci_list *devices, const struct strlist *platform)
+			  const struct pci_list *devices)
 {
 	void *dtb;
 	size_t len;
 	int ret;
 
-	ret = dt_build_pool_baseline(&cfg->cpus, pool_bytes, claim, devices, platform, &dtb, &len);
+	ret = dt_build_pool_baseline(&cfg->cpus, pool_bytes, claim, devices, &dtb, &len);
 	if (!ret) {
 		ret = mkfs_write_baseline(fs, dtb, len);
 		free(dtb);
@@ -184,7 +158,6 @@ static int init_pool(const struct kmorph_config *cfg, const struct mkfs *fs,
 		     const struct arm_hooks *h)
 {
 	struct pci_list devices;
-	struct strlist platform;
 	struct range claim;
 	uint64_t granule, pool_bytes;
 	bool claimed = false;
@@ -197,16 +170,15 @@ static int init_pool(const struct kmorph_config *cfg, const struct mkfs *fs,
 	ret = lookup_devices(cfg, h->pci_root, &devices);
 	if (ret)
 		return ret;
-	console_platform_devices(cfg, &platform);
 	if (h->pool_claim_path && !pool_claim_read(h->pool_claim_path, &claim)) {
-		claim_ret = write_baseline(cfg, fs, pool_bytes, &claim, &devices, &platform);
+		claim_ret = write_baseline(cfg, fs, pool_bytes, &claim, &devices);
 		claimed = !claim_ret;
 		/* Unclaimed, the memory is still free for the next arm to take. */
 		if (claimed)
 			unlink(h->pool_claim_path);
 	}
 	if (!claimed)
-		ret = write_baseline(cfg, fs, pool_bytes, NULL, &devices, &platform);
+		ret = write_baseline(cfg, fs, pool_bytes, NULL, &devices);
 	free(devices.devs);
 	/* The claim is to blame only if the pool comes up without it */
 	if (claim_ret && !ret)
@@ -435,18 +407,16 @@ static int create_instance(const struct kmorph_config *cfg, const struct cpulist
 			   const char *name, const struct mkfs *fs, const struct arm_hooks *h,
 			   const struct screen *screen, size_t nets)
 {
-	struct strlist platform;
 	struct host_tree ht;
 	void *dtbo;
 	size_t len;
 	int tx, ret;
 
-	console_platform_devices(cfg, &platform);
 	ret = build_host_tree(cfg, h, machine, &ht);
 	if (ret)
 		return ret;
 	ret = dt_build_instance_create(name, &cfg->cpus, cfg->memory, &cfg->devices,
-				       &platform, &ht, screen, nets, &dtbo, &len);
+				       &ht, screen, nets, &dtbo, &len);
 	host_tree_free(&ht);
 	if (ret)
 		return ret;

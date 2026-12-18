@@ -26,7 +26,7 @@ static void instance_create_carries_cpus_and_memory(void)
 	size_t len;
 	int op, res;
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 4ULL << 30, NULL, NULL, NULL, NULL, 0,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 4ULL << 30, NULL, NULL, NULL, 0,
 					  &dtbo, &len), 0);
 	CHECK_EQ(fdtutil_check(dtbo, len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
@@ -50,7 +50,7 @@ static void instance_create_adds_devices_in_a_second_fragment(void)
 	size_t len;
 	int frag, ov, op, item;
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, &devices, NULL, NULL, NULL, 0,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, &devices, NULL, NULL, 0,
 					  &dtbo, &len), 0);
 	CHECK_EQ(fdtutil_check(dtbo, len), 0);
 	frag = fdt_path_offset(dtbo, "/fragment@1");
@@ -74,7 +74,7 @@ static void instance_create_asks_for_virtio_nets(void)
 	size_t len;
 	int op, res, virtio, net;
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, NULL, 2,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, 2,
 					  &dtbo, &len), 0);
 	CHECK_EQ(fdtutil_check(dtbo, len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
@@ -87,35 +87,11 @@ static void instance_create_asks_for_virtio_nets(void)
 	CHECK_EQ(fdt32_to_cpu(*(const fdt32_t *)fdt_getprop(dtbo, net, "queues", NULL)), 2);
 	free(dtbo);
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, NULL, 0,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, 0,
 					  &dtbo, &len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
 	res = fdt_subnode_offset(dtbo, op, "resources");
 	CHECK(fdt_subnode_offset(dtbo, res, "virtio") < 0);
-	free(dtbo);
-}
-
-static void instance_create_lists_platform_devices_in_resources(void)
-{
-	uint64_t ids[] = { 1 };
-	struct cpulist cpus = { ids, 1 };
-	const char *names[] = { "serial8250" };
-	struct strlist platform = { (char **)names, 1 };
-	void *dtbo;
-	size_t len;
-	int op, res, devs, dev;
-
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, &platform, NULL, NULL, 0,
-					  &dtbo, &len), 0);
-	CHECK_EQ(fdtutil_check(dtbo, len), 0);
-	op = overlay_node(dtbo, "/instances", "instance-create");
-	res = fdt_subnode_offset(dtbo, op, "resources");
-	devs = fdt_subnode_offset(dtbo, res, "devices");
-	CHECK(devs >= 0);
-	dev = fdt_subnode_offset(dtbo, devs, "serial8250");
-	CHECK(dev >= 0);
-	CHECK_STREQ(fdt_getprop(dtbo, dev, "device-type", NULL), "platform");
-	CHECK_STREQ(fdt_getprop(dtbo, dev, "device-name", NULL), "serial8250");
 	free(dtbo);
 }
 
@@ -129,7 +105,7 @@ static void instance_create_carries_the_host_tree_in_chosen(void)
 	int op, chosen, node, mem;
 
 	rangeset_add(&ht.ram, 0x100000, 0x7ff00000);
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, &ht, NULL, 0,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, &ht, NULL, 0,
 					  &dtbo, &len), 0);
 	CHECK_EQ(fdtutil_check(dtbo, len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
@@ -143,7 +119,7 @@ static void instance_create_carries_the_host_tree_in_chosen(void)
 	free(dtbo);
 	rangeset_free(&ht.ram);
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, NULL, 0,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, 0,
 					  &dtbo, &len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
 	chosen = fdt_subnode_offset(dtbo, op, "chosen");
@@ -159,7 +135,7 @@ static void instance_create_asks_for_a_message_ring(void)
 	size_t len;
 	int op, chosen, plen = -1;
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, NULL, 0,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, 0,
 					  &dtbo, &len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
 	chosen = fdt_subnode_offset(dtbo, op, "chosen");
@@ -178,7 +154,7 @@ static void instance_create_carries_the_screen_in_chosen(void)
 	size_t len;
 	int op, chosen, node;
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL,
 					  &screen, 0, &dtbo, &len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
 	chosen = fdt_subnode_offset(dtbo, op, "chosen");
@@ -302,7 +278,7 @@ static void pool_baseline_lists_devices_with_ids(void)
 	size_t len;
 	int res, node, dev, plen;
 
-	CHECK_EQ(dt_build_pool_baseline(&cpus, 1ULL << 30, NULL, &devices, NULL, &dtb, &len), 0);
+	CHECK_EQ(dt_build_pool_baseline(&cpus, 1ULL << 30, NULL, &devices, &dtb, &len), 0);
 	CHECK_EQ(fdtutil_check(dtb, len), 0);
 	res = fdt_path_offset(dtb, "/resources");
 	node = fdt_subnode_offset(dtb, res, "devices");
@@ -313,27 +289,6 @@ static void pool_baseline_lists_devices_with_ids(void)
 	CHECK_STREQ(fdt_getprop(dtb, dev, "pci-id", NULL), "0000:09:00.0");
 	CHECK_EQ(fdt32_to_cpu(*(const fdt32_t *)fdt_getprop(dtb, dev, "vendor-id", &plen)), 0x1af4);
 	CHECK_EQ(fdt32_to_cpu(*(const fdt32_t *)fdt_getprop(dtb, dev, "device-id", &plen)), 0x1041);
-	free(dtb);
-}
-
-static void pool_baseline_lists_platform_devices(void)
-{
-	uint64_t ids[] = { 12 };
-	struct cpulist cpus = { ids, 1 };
-	const char *names[] = { "serial8250" };
-	struct strlist platform = { (char **)names, 1 };
-	void *dtb;
-	size_t len;
-	int res, node, dev;
-
-	CHECK_EQ(dt_build_pool_baseline(&cpus, 1ULL << 30, NULL, NULL, &platform, &dtb, &len), 0);
-	res = fdt_path_offset(dtb, "/resources");
-	node = fdt_subnode_offset(dtb, res, "devices");
-	CHECK(node >= 0);
-	dev = fdt_subnode_offset(dtb, node, "serial8250");
-	CHECK(dev >= 0);
-	CHECK_STREQ(fdt_getprop(dtb, dev, "device-type", NULL), "platform");
-	CHECK_STREQ(fdt_getprop(dtb, dev, "device-name", NULL), "serial8250");
 	free(dtb);
 }
 
@@ -363,7 +318,7 @@ static void pool_baseline_requests_own_resources_by_size(void)
 	size_t len;
 	int res, mem;
 
-	CHECK_EQ(dt_build_pool_baseline(&cpus, 4ULL << 30, NULL, NULL, NULL, &dtb, &len), 0);
+	CHECK_EQ(dt_build_pool_baseline(&cpus, 4ULL << 30, NULL, NULL, &dtb, &len), 0);
 	CHECK_EQ(fdtutil_check(dtb, len), 0);
 	res = fdt_path_offset(dtb, "/resources");
 	CHECK(res >= 0);
@@ -384,7 +339,7 @@ static void pool_baseline_claims_kept_memory_and_grows_by_the_rest(void)
 	size_t len;
 	int res, mem;
 
-	CHECK_EQ(dt_build_pool_baseline(&cpus, 0x18000000, &claim, NULL, NULL, &dtb, &len), 0);
+	CHECK_EQ(dt_build_pool_baseline(&cpus, 0x18000000, &claim, NULL, &dtb, &len), 0);
 	res = fdt_path_offset(dtb, "/resources");
 	mem = fdt_subnode_offset(dtb, res, "memory@0");
 	CHECK_EQ(fdt_test_get_u64(dtb, mem, "reg", 0), 0x40000000);
@@ -394,7 +349,7 @@ static void pool_baseline_claims_kept_memory_and_grows_by_the_rest(void)
 	CHECK_EQ(fdt_test_get_u64(dtb, mem, "size", 0), 0x8000000);
 	free(dtb);
 
-	CHECK_EQ(dt_build_pool_baseline(&cpus, 0x10000000, &claim, NULL, NULL, &dtb, &len), 0);
+	CHECK_EQ(dt_build_pool_baseline(&cpus, 0x10000000, &claim, NULL, &dtb, &len), 0);
 	res = fdt_path_offset(dtb, "/resources");
 	CHECK(fdt_subnode_offset(dtb, res, "memory@1") < 0);
 	free(dtb);
@@ -457,12 +412,6 @@ static void *build_root_tree(void)
 	fdt_property_string(fdt, "device_type", "memory");
 	fdt_test_reg(fdt, 0x100000000, 8ULL << 30);
 	fdt_end_node(fdt);
-	fdt_begin_node(fdt, "devices");
-	fdt_begin_node(fdt, "serial8250");
-	fdt_property_string(fdt, "device-type", "platform");
-	fdt_property_string(fdt, "device-name", "serial8250");
-	fdt_end_node(fdt);
-	fdt_end_node(fdt);
 	fdt_end_node(fdt);
 
 	/* The pool's PCI functions, as the kernel describes them: a root bus each. */
@@ -501,8 +450,6 @@ static void pool_view_reports_free_cpus_and_bytes(void)
 	CHECK_EQ(v.devices.count, 2);
 	CHECK_STREQ(v.devices.items[0], "0000:09:00.0");
 	CHECK_STREQ(v.devices.items[1], "0000:00:01.2");
-	CHECK_EQ(v.platform_devices.count, 1);
-	CHECK_STREQ(v.platform_devices.items[0], "serial8250");
 	pool_view_free(&v);
 	free(fdt);
 }
@@ -535,7 +482,6 @@ TEST_MAIN({
 	RUN(instance_create_carries_cpus_and_memory);
 	RUN(instance_create_adds_devices_in_a_second_fragment);
 	RUN(instance_create_asks_for_virtio_nets);
-	RUN(instance_create_lists_platform_devices_in_resources);
 	RUN(instance_create_carries_the_host_tree_in_chosen);
 	RUN(instance_create_asks_for_a_message_ring);
 	RUN(instance_create_carries_the_screen_in_chosen);
@@ -543,7 +489,6 @@ TEST_MAIN({
 	RUN(adopt_lists_cpus_and_memory_by_reg);
 	RUN(adopt_omits_empty_operations);
 	RUN(pool_baseline_lists_devices_with_ids);
-	RUN(pool_baseline_lists_platform_devices);
 	RUN(pool_device_add_targets_the_pool);
 	RUN(adopt_device_adds_one_function_to_the_instance);
 	RUN(iommu_add_takes_over_one_unit);

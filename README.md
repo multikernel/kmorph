@@ -271,8 +271,7 @@ With `initrd` set it does nothing.
 **arm** prepares the machine and boots the successor. If the machine has no
 multikernel pool yet, kmorph mounts `/sys/fs/multikernel` and creates a
 pool holding the successor's CPUs, its memory plus one memory granule of
-headroom for the kernel's own use, its devices, and the serial device when
-`console_login` is set. If a pool exists, kmorph uses it and adds any configured
+headroom for the kernel's own use, and its devices. If a pool exists, kmorph uses it and adds any configured
 PCI device the pool lacks. It then creates the instance, builds the image
 when it is missing or stale, loads the kernel and the image with the config
 appended to it, and boots the successor. The
