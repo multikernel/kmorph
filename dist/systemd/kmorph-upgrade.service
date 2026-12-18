@@ -6,8 +6,18 @@ Type=oneshot
 # The successor's journald takes its time over a journal left open; this
 # one logs to /run from here on, and goes back if the handover fails.
 ExecStartPre=-/usr/bin/journalctl --relinquish-var
+# New connections go to the successor's standby units before the ones
+# here stop, and kmorph upgrade then waits for those they leave open.
+# Without a drain the successor's are offline until the takeover, and
+# the ones here are left as they are.
+ExecStartPre=/usr/bin/kmorph drain
+ExecStartPre=/bin/sh -c '[ ! -e /run/kmorph/standby-drain ] || systemctl stop -- $$(/usr/bin/kmorph config standby)'
 ExecStart=/usr/bin/kmorph upgrade
 # How long the standby units' connections here may take to end; past it
 # the upgrade is aborted and they serve here again
 TimeoutStartSec=5min
+# Reached only when the handover did not happen. A listener is back
+# before new connections are.
+ExecStopPost=-/bin/sh -c '[ ! -e /run/kmorph/standby-drain ] || systemctl start -- $$(/usr/bin/kmorph config standby)'
+ExecStopPost=-/usr/bin/kmorph undrain
 ExecStopPost=-/usr/bin/journalctl --flush

@@ -8,12 +8,10 @@
 #include "kmorph/config.h"
 #include "link.h"
 
-/* Present while an upgrade waits for the connections here, with the ports they are on */
+/* Present while the standby services are drained, with the ports that listened here before */
 #define DRAIN_STATE_PATH "/run/kmorph/standby-drain"
 
 struct drain_env {
-	/* Runs argv to completion: its exit status, or -errno. */
-	int (*run)(char *const argv[]);
 	const struct link_env *link;
 	const char *proc_net;		/* /proc/net */
 	unsigned int settle_ms;		/* longest wait for connections still forming here */
@@ -26,16 +24,25 @@ extern const struct drain_env drain_default_env;
 
 /*
  * With the standby link live, hands every new connection to the
- * successor, waits for the ones still forming here, stops the standby
- * units here and waits for the connections they leave open to end, so
- * that the successor's copies serve while these finish. SIGTERM or
- * SIGINT during that wait returns -EINTR. resume undoes it after an
- * upgrade that did not happen.
+ * successor and waits for the ones still forming here. The caller then
+ * stops whatever the successor's copies replace; stopping it is the
+ * caller's business, not kmorph's.
  */
-int drain_run(const struct kmorph_config *cfg, const char *instance, bool resume,
-	      const struct drain_env *env);
+int drain_start(const struct kmorph_config *cfg, const char *instance,
+		const struct drain_env *env);
 
-/* What kmorph status says while an upgrade waits: the connections the takeover would cut */
+/*
+ * After drain_start: waits for the connections left open on the ports
+ * nothing here listens on any more, which the takeover would cut.
+ * SIGTERM or SIGINT returns -EINTR. 0 at once when nothing was drained.
+ */
+int drain_wait(const struct drain_env *env);
+
+/* Undoes drain_start after an upgrade that did not happen */
+void drain_stop(const struct kmorph_config *cfg, const char *instance,
+		const struct drain_env *env);
+
+/* What kmorph status says while drained: the connections the takeover would cut */
 void drain_describe(const struct drain_env *env, FILE *out);
 
 #endif

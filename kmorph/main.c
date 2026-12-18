@@ -65,7 +65,7 @@ static int status_run(const struct kmorph_config *cfg, const char *name, const s
 }
 
 static const char *const verbs[] = { "image", "arm", "disarm", "status", "upgrade", "watch", "mount",
-				      "config" };
+				      "drain", "undrain", "config" };
 
 static void usage(void)
 {
@@ -140,6 +140,11 @@ int main(int argc, char **argv)
 		ret = status_run(&cfg, name, &fs);
 	else if (!strcmp(verb, "upgrade"))
 		ret = upgrade_run(&cfg, name, &fs);
+	/* For kmorph-upgrade.service alone, which stops the standby units in between */
+	else if (!strcmp(verb, "drain"))
+		ret = drain_start(&cfg, name, &drain_default_env);
+	else if (!strcmp(verb, "undrain"))
+		drain_stop(&cfg, name, &drain_default_env);
 	else
 		ret = watch_run(&cfg, name, &fs);
 out:
