@@ -52,20 +52,10 @@ struct instance_args {
 	const struct cpulist *cpus;
 	uint64_t memory_bytes;
 	const struct strlist *devices;
-	const struct strlist *platform_devices;
 	const struct host_tree *host_tree;
 	const struct screen *screen;
 	size_t nets;
 };
-
-static int emit_platform_device_nodes(void *fdt, const struct strlist *names);
-
-static int emit_platform_devices(void *fdt, const struct strlist *names)
-{
-	TRY(fdt_begin_node(fdt, "devices"));
-	TRY(emit_platform_device_nodes(fdt, names));
-	return fdt_end_node(fdt);
-}
 
 static int emit_device_add(void *fdt, int fragment, const char *target,
 			   const struct strlist *devices)
@@ -114,8 +104,6 @@ static int build_instance_create(void *fdt, void *arg)
 	TRY(fdt_begin_node(fdt, "resources"));
 	TRY(fdtutil_prop_cpulist(fdt, "cpus", a->cpus));
 	TRY(fdt_property_u64(fdt, "memory-bytes", a->memory_bytes));
-	if (a->platform_devices && a->platform_devices->count)
-		TRY(emit_platform_devices(fdt, a->platform_devices));
 	if (a->nets)
 		TRY(emit_virtio_nets(fdt, a->nets));
 	TRY(fdt_end_node(fdt));	/* resources */
@@ -151,13 +139,11 @@ static int build_instance_create(void *fdt, void *arg)
 
 int dt_build_instance_create(const char *name, const struct cpulist *cpus,
 			     uint64_t memory_bytes, const struct strlist *devices,
-			     const struct strlist *platform_devices,
 			     const struct host_tree *host_tree,
 			     const struct screen *screen, size_t nets,
 			     void **dtbo, size_t *len)
 {
-	struct instance_args a = { name, cpus, memory_bytes, devices, platform_devices,
-				   host_tree, screen, nets };
+	struct instance_args a = { name, cpus, memory_bytes, devices, host_tree, screen, nets };
 
 	if (!cpus->count || !memory_bytes)
 		return -EINVAL;
@@ -299,21 +285,7 @@ struct pool_args {
 	uint64_t memory_bytes;
 	const struct range *claim;
 	const struct pci_list *devices;
-	const struct strlist *platform_devices;
 };
-
-static int emit_platform_device_nodes(void *fdt, const struct strlist *names)
-{
-	size_t i;
-
-	for (i = 0; i < names->count; i++) {
-		TRY(fdt_begin_node(fdt, names->items[i]));
-		TRY(fdt_property_string(fdt, "device-type", "platform"));
-		TRY(fdt_property_string(fdt, "device-name", names->items[i]));
-		TRY(fdt_end_node(fdt));
-	}
-	return 0;
-}
 
 static int emit_pci_device_nodes(void *fdt, const struct pci_list *devices, bool host_tree)
 {
@@ -367,13 +339,9 @@ static int build_pool_baseline(void *fdt, void *arg)
 		TRY(fdt_property_u64(fdt, "size", grow));
 		TRY(fdt_end_node(fdt));
 	}
-	if ((a->devices && a->devices->count) ||
-	    (a->platform_devices && a->platform_devices->count)) {
+	if (a->devices && a->devices->count) {
 		TRY(fdt_begin_node(fdt, "devices"));
-		if (a->devices)
-			TRY(emit_pci_device_nodes(fdt, a->devices, false));
-		if (a->platform_devices)
-			TRY(emit_platform_device_nodes(fdt, a->platform_devices));
+		TRY(emit_pci_device_nodes(fdt, a->devices, false));
 		TRY(fdt_end_node(fdt));
 	}
 	TRY(fdt_end_node(fdt));
@@ -382,9 +350,9 @@ static int build_pool_baseline(void *fdt, void *arg)
 
 int dt_build_pool_baseline(const struct cpulist *cpus, uint64_t memory_bytes,
 			   const struct range *claim, const struct pci_list *devices,
-			   const struct strlist *platform_devices, void **dtb, size_t *len)
+			   void **dtb, size_t *len)
 {
-	struct pool_args a = { cpus, memory_bytes, claim, devices, platform_devices };
+	struct pool_args a = { cpus, memory_bytes, claim, devices };
 
 	if (!cpus->count || !memory_bytes || (claim && !claim->size))
 		return -EINVAL;
@@ -536,28 +504,6 @@ static int collect_pool_pci(const void *fdt, struct strlist *out)
 	return 0;
 }
 
-static int collect_platform_devices(const void *fdt, int resources, struct strlist *out)
-{
-	int devices, node;
-
-	devices = fdt_subnode_offset(fdt, resources, "devices");
-	if (devices < 0)
-		return 0;
-	fdt_for_each_subnode(node, fdt, devices) {
-		const char *type = fdt_getprop(fdt, node, "device-type", NULL);
-		const char *name;
-		int ret;
-
-		if (!type || strcmp(type, "platform"))
-			continue;
-		name = fdt_getprop(fdt, node, "device-name", NULL);
-		ret = strlist_push(out, name ? name : fdt_get_name(fdt, node, NULL));
-		if (ret)
-			return ret;
-	}
-	return 0;
-}
-
 int dt_read_pool(const void *fdt, size_t len, struct pool_view *v)
 {
 	uint64_t used;
@@ -586,8 +532,6 @@ int dt_read_pool(const void *fdt, size_t len, struct pool_view *v)
 	v->free_bytes = used < v->total_bytes ? v->total_bytes - used : 0;
 
 	ret = collect_pool_pci(fdt, &v->devices);
-	if (!ret)
-		ret = collect_platform_devices(fdt, resources, &v->platform_devices);
 	if (ret)
 		pool_view_free(v);
 	return ret;
@@ -604,5 +548,4 @@ void pool_view_free(struct pool_view *v)
 {
 	cpulist_free(&v->free_cpus);
 	strlist_free(&v->devices);
-	strlist_free(&v->platform_devices);
 }

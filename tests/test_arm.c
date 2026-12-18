@@ -793,8 +793,6 @@ static void parse_config(const char *text)
 static void console_puts_kernel_messages_on_the_line_through_earlycon(void)
 {
 	struct mkfs fs = { sysfs };
-	void *dtbo;
-	size_t len;
 
 	setup();
 	parse_config("cpus = 1\nmemory = 1GB\nkernel = /boot/vmlinuz\ncmdline = quiet\n"
@@ -802,9 +800,6 @@ static void console_puts_kernel_messages_on_the_line_through_earlycon(void)
 	put_tty("ttyAMA0", "32\n", "3\n", "0x9000000\n");
 	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
 	CHECK_STREQ(calls.cmdline, "quiet earlycon=pl011,mmio32,0x9000000,115200 keep_bootcon");
-	dtbo = read_blob("overlays/new", &len);
-	CHECK(!memmem(dtbo, len, "serial8250", 10));
-	free(dtbo);
 	config_free(&cfg);
 }
 
@@ -830,6 +825,27 @@ static void console_refuses_a_placeholder_port(void)
 	put_tty("ttyS1", "0\n", "0\n", "0x0\n");
 	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), -ENODEV);
 	CHECK_STREQ(calls.seq, "");
+	config_free(&cfg);
+}
+
+static void a_login_needs_no_device_in_the_pool(void)
+{
+	struct mkfs fs = { sysfs };
+	void *dtbo;
+	size_t len;
+	int op, res;
+
+	setup();
+	parse_console_config();
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
+	CHECK_STREQ(calls.cmdline, "earlycon=uart8250,io,0x3f8,115200 keep_bootcon");
+	dtbo = read_blob("overlays/new", &len);
+	op = fdt_subnode_offset(dtbo, fdt_subnode_offset(dtbo, fdt_path_offset(dtbo, "/fragment@0"),
+							   "__overlay__"), "instance-create");
+	res = fdt_subnode_offset(dtbo, op, "resources");
+	CHECK(res >= 0);
+	CHECK(fdt_subnode_offset(dtbo, res, "devices") < 0);
+	free(dtbo);
 	config_free(&cfg);
 }
 
@@ -942,87 +958,6 @@ static void a_successor_without_the_tty_hands_on_its_own_earlycon(void)
 	CHECK_STREQ(calls.cmdline, "root=/dev/vda rd.retry=2147483647 rd.timeout=0 "
 		    "rootdelay=2147483647 earlycon=pl011,mmio32,0x9000000,115200 keep_bootcon");
 	unlink(own_cmdline);
-	config_free(&cfg);
-}
-
-static void put_root_tree_with_serial(void)
-{
-	void *fdt = fdt_test_begin(2048);
-	uint64_t free_cpus[] = { 16, 32, 48, 64 };
-
-	fdt_begin_node(fdt, "resources");
-	fdt_test_u64_array(fdt, "cpus-available", free_cpus, 4);
-	fdt_begin_node(fdt, "memory@100000000");
-	fdt_property_string(fdt, "device_type", "memory");
-	fdt_test_reg(fdt, 0x100000000, 8ULL << 30);
-	fdt_end_node(fdt);
-	fdt_begin_node(fdt, "devices");
-	fdt_begin_node(fdt, "serial8250");
-	fdt_property_string(fdt, "device-type", "platform");
-	fdt_property_string(fdt, "device-name", "serial8250");
-	fdt_end_node(fdt);
-	fdt_end_node(fdt);
-	fdt_end_node(fdt);
-	fdt_test_finish(fdt);
-	put("device_tree", fdt, fdt_totalsize(fdt));
-	free(fdt);
-}
-
-static void console_config_hands_the_serial_device_to_the_successor(void)
-{
-	struct mkfs fs = { sysfs };
-	void *dtbo;
-	size_t len;
-	int frag, ov, op, res, devs, dev;
-
-	setup();
-	put_root_tree_with_serial();
-	parse_console_config();
-	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
-	dtbo = read_blob("overlays/new", &len);
-	frag = fdt_path_offset(dtbo, "/fragment@0");
-	ov = fdt_subnode_offset(dtbo, frag, "__overlay__");
-	op = fdt_subnode_offset(dtbo, ov, "instance-create");
-	res = fdt_subnode_offset(dtbo, op, "resources");
-	devs = fdt_subnode_offset(dtbo, res, "devices");
-	CHECK(devs >= 0);
-	dev = fdt_subnode_offset(dtbo, devs, "serial8250");
-	CHECK(dev >= 0);
-	CHECK_STREQ(fdt_getprop(dtbo, dev, "device-name", NULL), "serial8250");
-	free(dtbo);
-	config_free(&cfg);
-}
-
-static void console_config_puts_the_serial_device_in_a_new_pool(void)
-{
-	struct mkfs fs = { sysfs };
-	void *dtb;
-	size_t len;
-	int res, devs, dev;
-
-	setup();
-	parse_console_config();
-	put("device_tree", "", 0);
-	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
-	dtb = read_blob("device_tree", &len);
-	res = fdt_path_offset(dtb, "/resources");
-	devs = fdt_subnode_offset(dtb, res, "devices");
-	CHECK(devs >= 0);
-	dev = fdt_subnode_offset(dtb, devs, "serial8250");
-	CHECK(dev >= 0);
-	CHECK_STREQ(fdt_getprop(dtb, dev, "device-type", NULL), "platform");
-	free(dtb);
-	config_free(&cfg);
-}
-
-static void console_config_refuses_a_pool_without_the_serial_device(void)
-{
-	struct mkfs fs = { sysfs };
-
-	setup();
-	parse_console_config();
-	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), -ENOENT);
-	CHECK_STREQ(calls.seq, "");
 	config_free(&cfg);
 }
 
@@ -1219,7 +1154,7 @@ static void missing_pool_devices_are_added_by_overlay(void)
 {
 	struct mkfs fs = { sysfs };
 	const char *present[] = { "0000:09:00.0" };
-	struct pool_view pool = { { NULL, 0 }, 0, 0, { (char **)present, 1 }, { NULL, 0 } };
+	struct pool_view pool = { { NULL, 0 }, 0, 0, { (char **)present, 1 } };
 	char err[64];
 	void *dtbo;
 	size_t len;
@@ -1511,12 +1446,10 @@ TEST_MAIN({
 	RUN(arm_without_acpi_hands_over_its_own_host_tree);
 	RUN(arm_hands_the_machines_ram_on);
 	RUN(arm_without_acpi_reads_the_firmware_tree_cpus);
-	RUN(console_config_hands_the_serial_device_to_the_successor);
-	RUN(console_config_puts_the_serial_device_in_a_new_pool);
-	RUN(console_config_refuses_a_pool_without_the_serial_device);
 	RUN(console_puts_kernel_messages_on_the_line_through_earlycon);
 	RUN(an_early_console_in_cmdline_wins);
 	RUN(console_refuses_a_placeholder_port);
+	RUN(a_login_needs_no_device_in_the_pool);
 	RUN(a_login_needs_an_8250_uart);
 	RUN(a_login_needs_an_io_port);
 	RUN(tty0_puts_kernel_messages_on_the_screen);
