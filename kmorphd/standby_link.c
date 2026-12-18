@@ -16,11 +16,13 @@
 
 const struct standby_link_env standby_link_default_env = {
 	"/sys/class/net", "/proc/sys/net", &netsnap_default_env, 3000,
+	"/sys/bus/platform/drivers/virtio_mk/unbind",
 };
 
 struct vnet {
 	unsigned long long phys;
 	char name[IFNAMSIZ];
+	char platform[64];
 	int ifindex;
 };
 
@@ -78,8 +80,10 @@ static int read_vnet(const struct standby_link_env *env, const char *name, struc
 		return -ENODEV;
 	*slash = '\0';
 	slash = strrchr(real, '/');
-	if (entry_address(slash ? slash + 1 : real, &v->phys))
+	slash = slash ? slash + 1 : real;
+	if (entry_address(slash, &v->phys) || strlen(slash) >= sizeof(v->platform))
 		return -ENODEV;
+	memcpy(v->platform, slash, strlen(slash) + 1);
 	snprintf(path, sizeof(path), "%s/%s/ifindex", env->class_net, name);
 	if (file_read_u32(path, &ifindex))
 		return -ENODEV;
@@ -275,11 +279,16 @@ void standby_link_down(const struct standby_link_env *env, const struct stlink *
 
 	n = l->count ? scan_vnets(env, v, STLINK_MAX) : 0;
 	for (i = 0; i < n && i < l->count; i++) {
+		int ret = file_write(env->unbind, v[i].platform, strlen(v[i].platform));
+
+		if (!ret)
+			continue;
+		log_warn("standby: cannot remove %s: %s; it stays down", v[i].name, strerror(-ret));
 		del_addrs(env, snap_link(s, l->lower[i]), v[i].ifindex);
 		talk_link(env, v[i].ifindex, 0, IFF_UP, NULL);
 	}
 	if (n)
-		log_info("standby: %zu virtio-net interfaces down for the NICs", n);
+		log_info("standby: %zu virtio-net links gone for the NICs", n);
 }
 
 void standby_link_all_ports(const struct standby_link_env *env, const struct stlink *l)
