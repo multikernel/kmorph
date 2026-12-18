@@ -178,7 +178,8 @@ the predecessor is healthy. The whole upgrade is:
 ```
 
 The unit first has journald close its journal, which the successor's
-journald otherwise finds unclean and is busy over for seconds, and then
+journald otherwise finds unclean and is busy over for seconds,
+[drains](#serving-before-the-takeover) the standby services, and then
 runs `kmorph upgrade`. Anything else that has to be put in order while the
 predecessor still runs is a step of the operator's own, added by a drop-in,
 and one that fails stops the upgrade:
@@ -193,9 +194,9 @@ ExecStartPre=/usr/local/bin/quiesce-store
 way to upgrade.
 
 `kmorph upgrade` refuses when no successor is armed, or when another kernel
-runs under this one and would lose its host. Otherwise it
-[drains](#serving-before-the-takeover) the standby services, sends kmorphd the
-latest network identity, syncs, and freezes every writable filesystem on a
+runs under this one and would lose its host. Otherwise it waits for the
+connections of [drained](#serving-before-the-takeover) standby services,
+sends kmorphd the latest network identity, syncs, and freezes every writable filesystem on a
 block device, so that the successor mounts them with nothing in flight and
 no journal to replay. It then asks kmorphd to take over.
 
@@ -391,18 +392,19 @@ addresses, and the predecessor's `mk_vnet` hands it every packet no socket
 of the predecessor owns. The two kernels take local ports from disjoint
 ranges until the takeover.
 
-`kmorph upgrade` sends every new connection to the successor, lets the
-predecessor's pending ones be accepted, then stops the `standby` units
-here. Meanwhile no service of the predecessor gets new connections on
-these interfaces, ssh included. A connection still here at the takeover
-is cut, while one in the successor only stalls through it, so the upgrade
-then waits for the connections the units leave open, such as sshd's
-sessions, on the ports nothing here listens on any more; `kmorph status`
-counts them meanwhile. The connection the upgrade itself was started
-over is not waited for. Nothing in kmorph bounds the wait:
-`kmorph-upgrade.service` gives up after its `TimeoutStartSec`, 5 minutes
-unless a drop-in says otherwise, and `kmorph upgrade` run by hand stops
-at `^C`. Either aborts the upgrade, and the units serve here again.
+`kmorph-upgrade.service` sends every new connection to the successor,
+lets the predecessor's pending ones be accepted, then stops the `standby`
+units here. Meanwhile no service of the predecessor gets new connections on these
+interfaces, ssh included. A connection still here at the takeover is
+cut, while one in the successor only stalls through it, so
+`kmorph upgrade` first waits for the connections the units leave open,
+such as sshd's sessions, on the ports that listened at the drain and that
+nothing here listens on any more; `kmorph status` counts them meanwhile.
+The connection `kmorph upgrade` itself was started over is not waited
+for. Nothing in kmorph bounds the wait: `kmorph-upgrade.service` gives up
+after its `TimeoutStartSec`, 5 minutes unless a drop-in says otherwise,
+and `kmorph upgrade` run by hand stops at `^C`. Either aborts the
+upgrade, and the units serve here again.
 
 When the predecessor's kernel cannot steer, the services wait for the
 takeover as above. `kmorph status` says which.

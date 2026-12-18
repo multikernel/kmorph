@@ -7,7 +7,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include "kmorph/file.h"
@@ -17,6 +16,7 @@
 #define SETTLE_STEP_MS	20
 #define WAIT_STEP_MS	200
 #define OWN_MAX		256
+#define STATE_KEY	"listening"
 
 enum {
 	TCP_ESTABLISHED = 0x01,
@@ -31,22 +31,6 @@ enum {
 struct ports {
 	unsigned char bits[65536 / 8];
 };
-
-static int run_wait(char *const argv[])
-{
-	int status;
-	pid_t pid = fork();
-
-	if (pid < 0)
-		return -errno;
-	if (!pid) {
-		execvp(argv[0], argv);
-		_exit(127);
-	}
-	if (waitpid(pid, &status, 0) < 0)
-		return -errno;
-	return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
-}
 
 static void add_sockets(pid_t pid, unsigned long *inodes, size_t max, size_t *n)
 {
@@ -97,7 +81,7 @@ static size_t ancestor_sockets(unsigned long *inodes, size_t max)
 }
 
 const struct drain_env drain_default_env = {
-	run_wait, &link_default_env, "/proc/net", 2000, DRAIN_STATE_PATH, ancestor_sockets,
+	&link_default_env, "/proc/net", 2000, DRAIN_STATE_PATH, ancestor_sockets,
 };
 
 static void ports_add(struct ports *p, unsigned int port)
@@ -204,55 +188,51 @@ static void settle(const struct drain_env *env)
 		log_warn("standby: %lu connections still forming here after %u ms", s.n, waited);
 }
 
-static int systemctl(const struct kmorph_config *cfg, const char *what,
-		     const struct drain_env *env)
+static int write_listening(const struct drain_env *env, const struct ports *p)
 {
-	char **argv = calloc(cfg->standby.count + 4, sizeof(*argv));
-	size_t i;
+	size_t len = sizeof(STATE_KEY), n = 0;
+	unsigned int port;
+	char *text;
 	int ret;
 
-	if (!argv)
+	for (port = 0; port < 65536; port++)
+		n += ports_has(p, port);
+	text = malloc(len + n * 6 + 1);
+	if (!text)
 		return -ENOMEM;
-	argv[0] = "systemctl";
-	argv[1] = (char *)what;
-	argv[2] = "--";
-	for (i = 0; i < cfg->standby.count; i++)
-		argv[3 + i] = cfg->standby.items[i];
-	ret = env->run(argv);
-	free(argv);
-	if (ret < 0)
-		log_err("standby: cannot run systemctl: %s", strerror(-ret));
-	else if (ret)
-		log_err("standby: systemctl %s failed with %d", what, ret);
-	return ret ? -EIO : 0;
+	len = sprintf(text, STATE_KEY);
+	for (port = 0; port < 65536; port++)
+		if (ports_has(p, port))
+			len += sprintf(text + len, " %u", port);
+	text[len++] = '\n';
+	ret = file_write(env->state_path, text, len);
+	free(text);
+	return ret;
 }
 
 /*
- * The ports the units served are the ones nothing listens on any more
- * once they stopped, so that no service here needs naming. Kept in a
- * file for kmorph status to count from while the upgrade waits.
+ * The ports being drained are the ones that listened when the drain
+ * started and that nothing listens on any more, so that no service here
+ * needs naming.
  */
-static void record_ports(const struct drain_env *env, const struct ports *before,
-			 struct ports *gone)
+static int stopped_ports(const struct drain_env *env, struct ports *gone)
 {
-	struct tcp_scan after = { 0 };
-	char text[256];
+	struct tcp_scan now = { 0 };
+	char *text, *tok, *save;
 	unsigned int port;
-	size_t len;
 
 	memset(gone, 0, sizeof(*gone));
-	each_tcp(env->proc_net, note_listening, &after);
-	len = snprintf(text, sizeof(text), "ports");
-	for (port = 0; port < 65536; port++) {
-		if (!ports_has(before, port) || ports_has(&after.listening, port))
-			continue;
-		ports_add(gone, port);
-		if (len < sizeof(text) - 8)
-			len += snprintf(text + len, sizeof(text) - len, " %u", port);
+	if (file_read_string(env->state_path, &text))
+		return -ENOENT;
+	each_tcp(env->proc_net, note_listening, &now);
+	tok = strtok_r(text, " \n", &save);
+	while (tok && (tok = strtok_r(NULL, " \n", &save))) {
+		port = strtoul(tok, NULL, 10) & 0xffff;
+		if (!ports_has(&now.listening, port))
+			ports_add(gone, port);
 	}
-	text[len++] = '\n';
-	if (file_write(env->state_path, text, len))
-		log_warn("standby: cannot record the drain in %s", env->state_path);
+	free(text);
+	return 0;
 }
 
 static volatile sig_atomic_t interrupted;
@@ -264,9 +244,9 @@ static void on_signal(int sig)
 }
 
 /*
- * Until the connections the units left open end. Nothing here bounds
- * the wait: kmorph-upgrade.service's start timeout does, or the operator
- * with ^C, and either aborts the upgrade.
+ * Until the connections left open on the stopped ports end. Nothing
+ * here bounds the wait: the caller's SIGTERM or SIGINT does, and aborts
+ * the upgrade.
  */
 static int wait_open(const struct drain_env *env, const struct ports *gone)
 {
@@ -304,11 +284,10 @@ static int wait_open(const struct drain_env *env, const struct ports *gone)
 	return ret;
 }
 
-int drain_run(const struct kmorph_config *cfg, const char *instance, bool resume,
-	      const struct drain_env *env)
+int drain_start(const struct kmorph_config *cfg, const char *instance,
+		const struct drain_env *env)
 {
 	struct tcp_scan before = { 0 };
-	struct ports gone;
 	struct stlink l;
 	int ret;
 
@@ -319,46 +298,55 @@ int drain_run(const struct kmorph_config *cfg, const char *instance, bool resume
 			 "the ones here keep serving");
 		return 0;
 	}
-	/* A listener is back before new connections are */
-	if (resume) {
-		unlink(env->state_path);
-		ret = systemctl(cfg, "start", env);
-		if (link_drain(instance, env->link, false))
-			log_warn("standby: new connections still go to the successor");
-		return ret;
-	}
 	ret = link_drain(instance, env->link, true);
 	if (ret)
 		log_warn("standby: cannot hand new connections to the successor: %s; "
-			 "stopping the units here resets those not yet accepted", strerror(-ret));
+			 "a service that stops here resets those not yet accepted",
+			 strerror(-ret));
 	else
 		settle(env);
 	each_tcp(env->proc_net, note_listening, &before);
-	ret = systemctl(cfg, "stop", env);
+	ret = write_listening(env, &before.listening);
 	if (ret)
-		return ret;
-	log_info("standby: the units here stopped; the successor takes new connections");
-	record_ports(env, &before.listening, &gone);
+		log_err("standby: cannot record the drain in %s: %s", env->state_path,
+			strerror(-ret));
+	return ret;
+}
+
+int drain_wait(const struct drain_env *env)
+{
+	struct ports gone;
+
+	if (stopped_ports(env, &gone))
+		return 0;
 	return wait_open(env, &gone);
+}
+
+void drain_stop(const struct kmorph_config *cfg, const char *instance,
+		const struct drain_env *env)
+{
+	struct stlink l;
+
+	if (!cfg->standby.count)
+		return;
+	unlink(env->state_path);
+	if (!link_state(env->link, &l) && link_drain(instance, env->link, false))
+		log_warn("standby: new connections still go to the successor");
 }
 
 void drain_describe(const struct drain_env *env, FILE *out)
 {
 	struct tcp_scan s = { 0 };
-	struct ports on = { 0 };
-	char *text, *tok, *save, *ports;
+	struct ports gone;
+	unsigned int port;
 
-	if (file_read_string(env->state_path, &text))
+	if (stopped_ports(env, &gone))
 		return;
-	ports = strchr(text, ' ');
-	ports = strdup(ports ? ports + 1 : "(none)");
-	for (tok = strtok_r(text, " \n", &save); tok; tok = strtok_r(NULL, " \n", &save))
-		if (strcmp(tok, "ports"))
-			ports_add(&on, strtoul(tok, NULL, 10) & 0xffff);
-	s.on = &on;
+	s.on = &gone;
 	each_tcp(env->proc_net, count_open, &s);
-	fprintf(out, "draining: %lu connections left here on the stopped units' ports %s\n",
-		s.n, ports ? ports : "");
-	free(ports);
-	free(text);
+	fprintf(out, "draining: %lu connections left here on the ports no longer served:", s.n);
+	for (port = 0; port < 65536; port++)
+		if (ports_has(&gone, port))
+			fprintf(out, " %u", port);
+	fputc('\n', out);
 }

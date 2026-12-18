@@ -12,26 +12,11 @@
 static char root[] = "/tmp/kmorph-test-drain-XXXXXX";
 static char state[PATH_MAX], drained[PATH_MAX], tcp[PATH_MAX];
 static char trace[512];
-static int exit_status;
-static const char *after_stop;	/* what /proc/net/tcp holds once the units stopped */
 static unsigned long own_inode;	/* the socket of the session running the upgrade */
 
 static void note(const char *s)
 {
 	strncat(trace, s, sizeof(trace) - strlen(trace) - 1);
-}
-
-static int fake_run(char *const argv[])
-{
-	size_t i;
-
-	for (i = 0; argv[i]; i++) {
-		note(argv[i]);
-		note(argv[i + 1] ? " " : ";");
-	}
-	if (after_stop && !strcmp(argv[1], "stop"))
-		CHECK_EQ(file_write(tcp, after_stop, strlen(after_stop)), 0);
-	return exit_status;
 }
 
 static size_t fake_own_sockets(unsigned long *inodes, size_t max)
@@ -61,7 +46,7 @@ static int fake_ifindex(const char *name)
 
 static const struct link_env link_env = { fake_talk, fake_ifindex, root, root, state, NULL };
 static const struct drain_env env = {
-	fake_run, &link_env, root, 40, drained, fake_own_sockets,
+	&link_env, root, 40, drained, fake_own_sockets,
 };
 
 #define TCP_HEADER "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when " \
@@ -77,7 +62,6 @@ static const struct drain_env env = {
 #define NGINX_TIME_WAIT "   4: 3B7AA8C0:0050 017AA8C0:D433 06 00000000:00000000 00:00000000 " \
 			"00000000     0        0 0\n"
 
-static const char listen_idle[] = TCP_HEADER NGINX_LISTEN;
 /* nginx's listener gone, its client still connected; sshd not drained */
 static const char nginx_stopped[] = TCP_HEADER SSHD_LISTEN NGINX_CLIENT SSHD_CLIENT NGINX_TIME_WAIT;
 static const char nginx_done[] = TCP_HEADER SSHD_LISTEN SSHD_CLIENT NGINX_TIME_WAIT;
@@ -92,27 +76,33 @@ static void parse(const char *text, struct kmorph_config *c)
 static void setup(const char *tcp_text)
 {
 	trace[0] = '\0';
-	exit_status = 0;
-	after_stop = NULL;
 	own_inode = 0;
 	unlink(drained);
 	CHECK_EQ(file_write(state, "link enp1s0\n", 12), 0);
 	CHECK_EQ(file_write(tcp, tcp_text, strlen(tcp_text)), 0);
 }
 
-static void new_connections_move_before_the_units_stop(void)
+static void set_tcp(const char *text)
+{
+	CHECK_EQ(file_write(tcp, text, strlen(text)), 0);
+}
+
+static void new_connections_move_to_the_successor_and_back(void)
 {
 	struct kmorph_config c;
+	char *text;
 
-	setup(listen_idle);
-	parse("standby = nginx.service, haproxy.service\n", &c);
-	CHECK_EQ(drain_run(&c, "generation-1", false, &env), 0);
-	CHECK_STREQ(trace, "drain on;systemctl stop -- nginx.service haproxy.service;");
+	setup(TCP_HEADER NGINX_LISTEN SSHD_LISTEN);
+	parse("standby = nginx.service\n", &c);
+	CHECK_EQ(drain_start(&c, "generation-1", &env), 0);
+	CHECK_STREQ(trace, "drain on;");
+	CHECK_EQ(file_read_string(drained, &text), 0);
+	CHECK_STREQ(text, "listening 22 80");
+	free(text);
 	trace[0] = '\0';
-	CHECK_EQ(drain_run(&c, "generation-1", true, &env), 0);
-	CHECK_STREQ(trace, "systemctl start -- nginx.service haproxy.service;drain off;");
-	exit_status = 5;
-	CHECK_EQ(drain_run(&c, "generation-1", false, &env), -EIO);
+	drain_stop(&c, "generation-1", &env);
+	CHECK_STREQ(trace, "drain off;");
+	CHECK(access(drained, F_OK));
 	config_free(&c);
 	unlink(state);
 }
@@ -128,8 +118,8 @@ static void connections_still_forming_are_waited_for_a_while(void)
 
 	setup(forming);
 	parse("standby = nginx.service\n", &c);
-	CHECK_EQ(drain_run(&c, "generation-1", false, &env), 0);
-	CHECK_STREQ(trace, "drain on;systemctl stop -- nginx.service;");
+	CHECK_EQ(drain_start(&c, "generation-1", &env), 0);
+	CHECK_STREQ(trace, "drain on;");
 	config_free(&c);
 	unlink(state);
 }
@@ -150,16 +140,18 @@ static pid_t later(const char *tcp_text, int sig)
 	return pid;
 }
 
+/* A drain, the caller stopping nginx, and the upgrade's wait */
 static int upgrade_drain(const char *tcp_text, int sig)
 {
 	struct kmorph_config c;
 	pid_t pid;
 	int ret;
 
-	after_stop = nginx_stopped;
 	parse("standby = nginx.service\n", &c);
+	CHECK_EQ(drain_start(&c, "generation-1", &env), 0);
+	set_tcp(nginx_stopped);
 	pid = later(tcp_text, sig);
-	ret = drain_run(&c, "generation-1", false, &env);
+	ret = drain_wait(&env);
 	waitpid(pid, NULL, 0);
 	config_free(&c);
 	return ret;
@@ -169,7 +161,6 @@ static void the_upgrade_waits_for_the_stopped_units_connections(void)
 {
 	setup(TCP_HEADER NGINX_LISTEN SSHD_LISTEN NGINX_CLIENT SSHD_CLIENT);
 	CHECK_EQ(upgrade_drain(nginx_done, 0), 0);
-	CHECK_STREQ(trace, "drain on;systemctl stop -- nginx.service;");
 	unlink(state);
 }
 
@@ -194,11 +185,11 @@ static void status_counts_what_the_upgrade_waits_for(void)
 	FILE *f;
 
 	setup(nginx_stopped);
-	CHECK_EQ(file_write(drained, "ports 80\n", 9), 0);
+	CHECK_EQ(file_write(drained, "listening 22 80\n", 16), 0);
 	f = fmemopen(out, sizeof(out), "w");
 	drain_describe(&env, f);
 	fclose(f);
-	CHECK_STREQ(out, "draining: 1 connections left here on the stopped units' ports 80\n");
+	CHECK_STREQ(out, "draining: 1 connections left here on the ports no longer served: 80\n");
 	unlink(drained);
 	out[0] = '\0';
 	f = fmemopen(out, sizeof(out), "w");
@@ -208,13 +199,19 @@ static void status_counts_what_the_upgrade_waits_for(void)
 	unlink(state);
 }
 
-static void without_a_live_link_the_units_keep_serving(void)
+static void without_a_live_link_nothing_is_drained(void)
 {
 	struct kmorph_config c;
 
 	trace[0] = '\0';
+	unlink(drained);
+	set_tcp(nginx_stopped);
 	parse("standby = nginx.service\n", &c);
-	CHECK_EQ(drain_run(&c, "generation-1", false, &env), 0);
+	CHECK_EQ(drain_start(&c, "generation-1", &env), 0);
+	CHECK_STREQ(trace, "");
+	CHECK(access(drained, F_OK));
+	CHECK_EQ(drain_wait(&env), 0);
+	drain_stop(&c, "generation-1", &env);
 	CHECK_STREQ(trace, "");
 	config_free(&c);
 }
@@ -227,11 +224,11 @@ TEST_MAIN({
 	snprintf(state, sizeof(state), "%s/standby-link", root);
 	snprintf(tcp, sizeof(tcp), "%s/tcp", root);
 	snprintf(drained, sizeof(drained), "%s/standby-drain", root);
-	RUN(new_connections_move_before_the_units_stop);
+	RUN(new_connections_move_to_the_successor_and_back);
 	RUN(connections_still_forming_are_waited_for_a_while);
 	RUN(the_upgrade_waits_for_the_stopped_units_connections);
 	RUN(a_signal_aborts_the_wait);
 	RUN(the_callers_own_connection_is_not_waited_for);
 	RUN(status_counts_what_the_upgrade_waits_for);
-	RUN(without_a_live_link_the_units_keep_serving);
+	RUN(without_a_live_link_nothing_is_drained);
 })
