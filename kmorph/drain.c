@@ -11,26 +11,13 @@
 
 #include "kmorph/file.h"
 #include "kmorph/log.h"
+#include "kmorph/sockdiag.h"
 #include "drain.h"
 
 #define SETTLE_STEP_MS	20
 #define WAIT_STEP_MS	200
 #define OWN_MAX		256
 #define STATE_KEY	"listening"
-
-enum {
-	TCP_ESTABLISHED = 0x01,
-	TCP_SYN_RECV = 0x03,
-	TCP_FIN_WAIT1 = 0x04,
-	TCP_CLOSE_WAIT = 0x08,
-	TCP_LAST_ACK = 0x09,
-	TCP_LISTEN = 0x0a,
-	TCP_CLOSING = 0x0b,
-};
-
-struct ports {
-	unsigned char bits[65536 / 8];
-};
 
 static void add_sockets(pid_t pid, unsigned long *inodes, size_t max, size_t *n)
 {
@@ -81,104 +68,84 @@ static size_t ancestor_sockets(unsigned long *inodes, size_t max)
 }
 
 const struct drain_env drain_default_env = {
-	&link_default_env, "/proc/net", 2000, DRAIN_STATE_PATH, ancestor_sockets,
+	&link_default_env, sockdiag_tcp, 2000, DRAIN_STATE_PATH, ancestor_sockets,
 };
 
-static void ports_add(struct ports *p, unsigned int port)
-{
-	p->bits[port / 8] |= 1u << (port % 8);
-}
-
-static bool ports_has(const struct ports *p, unsigned int port)
-{
-	return p->bits[port / 8] & (1u << (port % 8));
-}
-
 struct tcp_scan {
-	const struct ports *on;
+	const struct tcp_ports *on;
 	const unsigned long *skip;
 	size_t nskip;
 	unsigned long n;
-	struct ports listening;
+	struct tcp_ports listening;
 };
 
-static void each_tcp(const char *proc_net,
-		     void (*fn)(struct tcp_scan *s, unsigned int port, unsigned int st,
-				unsigned long rx, unsigned long inode),
-		     struct tcp_scan *s)
+static int scan(const struct drain_env *env, unsigned int states, const struct tcp_ports *only,
+		tcp_sock_fn *fn, struct tcp_scan *s)
 {
-	static const char *const files[] = { "tcp", "tcp6" };
-	size_t i;
+	int ret = env->each_tcp(states, only, fn, s);
 
-	for (i = 0; i < sizeof(files) / sizeof(files[0]); i++) {
-		char path[PATH_MAX], line[256];
-		unsigned long rx, inode;
-		unsigned int port, st;
-		FILE *f;
-
-		snprintf(path, sizeof(path), "%s/%s", proc_net, files[i]);
-		f = fopen(path, "r");
-		if (!f)
-			continue;
-		while (fgets(line, sizeof(line), f))
-			if (sscanf(line, "%*s %*[0-9A-Fa-f]:%x %*s %x %*x:%lx %*s %*s %*s %*s %lu",
-				   &port, &st, &rx, &inode) == 4 && port < 65536)
-				fn(s, port, st, rx, inode);
-		fclose(f);
-	}
+	if (ret)
+		log_err("standby: cannot list the TCP sockets here: %s", strerror(-ret));
+	return ret;
 }
 
 /* Handshakes not done and connections not yet accepted, which a closing listener resets */
-static void count_forming(struct tcp_scan *s, unsigned int port, unsigned int st,
-			  unsigned long rx, unsigned long inode)
+static void count_forming(const struct tcp_sock *sk, void *arg)
 {
-	(void)port;
-	(void)inode;
-	if (st == TCP_SYN_RECV)
-		s->n++;
-	else if (st == TCP_LISTEN)
-		s->n += rx;
+	struct tcp_scan *s = arg;
+
+	s->n += sk->state == TCPS_LISTEN ? sk->backlog : 1;
 }
 
-static void note_listening(struct tcp_scan *s, unsigned int port, unsigned int st,
-			   unsigned long rx, unsigned long inode)
+static int scan_forming(const struct drain_env *env, struct tcp_scan *s)
 {
-	(void)rx;
-	(void)inode;
-	if (st == TCP_LISTEN)
-		ports_add(&s->listening, port);
+	s->n = 0;
+	return scan(env, 1 << TCPS_SYN_RECV | 1 << TCPS_LISTEN, NULL, count_forming, s);
+}
+
+static void note_listening(const struct tcp_sock *sk, void *arg)
+{
+	struct tcp_scan *s = arg;
+
+	tcp_ports_add(&s->listening, sk->port);
+}
+
+static int scan_listening(const struct drain_env *env, struct tcp_scan *s)
+{
+	return scan(env, 1 << TCPS_LISTEN, NULL, note_listening, s);
+}
+
+static void count_open(const struct tcp_sock *sk, void *arg)
+{
+	struct tcp_scan *s = arg;
+	size_t i;
+
+	if (!tcp_ports_has(s->on, sk->port))
+		return;
+	for (i = 0; i < s->nskip; i++)
+		if (s->skip[i] == sk->inode)
+			return;
+	s->n++;
 }
 
 /* Connections that may still carry data, which the fence would cut */
-static void count_open(struct tcp_scan *s, unsigned int port, unsigned int st,
-		       unsigned long rx, unsigned long inode)
+static int scan_open(const struct drain_env *env, struct tcp_scan *s)
 {
-	size_t i;
-
-	(void)rx;
-	if (!ports_has(s->on, port))
-		return;
-	for (i = 0; i < s->nskip; i++)
-		if (s->skip[i] == inode)
-			return;
-	switch (st) {
-	case TCP_ESTABLISHED:
-	case TCP_FIN_WAIT1:
-	case TCP_CLOSE_WAIT:
-	case TCP_LAST_ACK:
-	case TCP_CLOSING:
-		s->n++;
-	}
+	s->n = 0;
+	return scan(env, 1 << TCPS_ESTABLISHED | 1 << TCPS_FIN_WAIT1 | 1 << TCPS_CLOSE_WAIT |
+		    1 << TCPS_LAST_ACK | 1 << TCPS_CLOSING, s->on, count_open, s);
 }
 
-static void settle(const struct drain_env *env)
+static int settle(const struct drain_env *env)
 {
 	unsigned int waited = 0;
 	struct tcp_scan s;
+	int ret;
 
 	for (;;) {
-		s.n = 0;
-		each_tcp(env->proc_net, count_forming, &s);
+		ret = scan_forming(env, &s);
+		if (ret)
+			return ret;
 		if (!s.n || waited >= env->settle_ms)
 			break;
 		usleep(SETTLE_STEP_MS * 1000);
@@ -186,9 +153,10 @@ static void settle(const struct drain_env *env)
 	}
 	if (s.n)
 		log_warn("standby: %lu connections still forming here after %u ms", s.n, waited);
+	return 0;
 }
 
-static int write_listening(const struct drain_env *env, const struct ports *p)
+static int write_listening(const struct drain_env *env, const struct tcp_ports *p)
 {
 	size_t len = sizeof(STATE_KEY), n = 0;
 	unsigned int port;
@@ -196,13 +164,13 @@ static int write_listening(const struct drain_env *env, const struct ports *p)
 	int ret;
 
 	for (port = 0; port < 65536; port++)
-		n += ports_has(p, port);
+		n += tcp_ports_has(p, port);
 	text = malloc(len + n * 6 + 1);
 	if (!text)
 		return -ENOMEM;
 	len = sprintf(text, STATE_KEY);
 	for (port = 0; port < 65536; port++)
-		if (ports_has(p, port))
+		if (tcp_ports_has(p, port))
 			len += sprintf(text + len, " %u", port);
 	text[len++] = '\n';
 	ret = file_write(env->state_path, text, len);
@@ -215,24 +183,25 @@ static int write_listening(const struct drain_env *env, const struct ports *p)
  * started and that nothing listens on any more, so that no service here
  * needs naming.
  */
-static int stopped_ports(const struct drain_env *env, struct ports *gone)
+static int stopped_ports(const struct drain_env *env, struct tcp_ports *gone)
 {
 	struct tcp_scan now = { 0 };
 	char *text, *tok, *save;
 	unsigned int port;
+	int ret;
 
 	memset(gone, 0, sizeof(*gone));
 	if (file_read_string(env->state_path, &text))
 		return -ENOENT;
-	each_tcp(env->proc_net, note_listening, &now);
+	ret = scan_listening(env, &now);
 	tok = strtok_r(text, " \n", &save);
-	while (tok && (tok = strtok_r(NULL, " \n", &save))) {
+	while (!ret && tok && (tok = strtok_r(NULL, " \n", &save))) {
 		port = strtoul(tok, NULL, 10) & 0xffff;
-		if (!ports_has(&now.listening, port))
-			ports_add(gone, port);
+		if (!tcp_ports_has(&now.listening, port))
+			tcp_ports_add(gone, port);
 	}
 	free(text);
-	return 0;
+	return ret;
 }
 
 static volatile sig_atomic_t interrupted;
@@ -248,7 +217,7 @@ static void on_signal(int sig)
  * here bounds the wait: the caller's SIGTERM or SIGINT does, and aborts
  * the upgrade.
  */
-static int wait_open(const struct drain_env *env, const struct ports *gone)
+static int wait_open(const struct drain_env *env, const struct tcp_ports *gone)
 {
 	struct sigaction sa = { .sa_handler = on_signal }, old_term, old_int;
 	unsigned long own[OWN_MAX], last = 0;
@@ -261,9 +230,8 @@ static int wait_open(const struct drain_env *env, const struct ports *gone)
 	sigaction(SIGTERM, &sa, &old_term);
 	sigaction(SIGINT, &sa, &old_int);
 	for (;;) {
-		s.n = 0;
-		each_tcp(env->proc_net, count_open, &s);
-		if (!s.n)
+		ret = scan_open(env, &s);
+		if (ret || !s.n)
 			break;
 		if (interrupted) {
 			log_err("standby: %lu connections here still open after %.1f s; "
@@ -303,9 +271,11 @@ int drain_start(const struct kmorph_config *cfg, const char *instance,
 		log_warn("standby: cannot hand new connections to the successor: %s; "
 			 "a service that stops here resets those not yet accepted",
 			 strerror(-ret));
-	else
-		settle(env);
-	each_tcp(env->proc_net, note_listening, &before);
+	else if (settle(env))
+		return -EIO;
+	ret = scan_listening(env, &before);
+	if (ret)
+		return ret;
 	ret = write_listening(env, &before.listening);
 	if (ret)
 		log_err("standby: cannot record the drain in %s: %s", env->state_path,
@@ -315,10 +285,11 @@ int drain_start(const struct kmorph_config *cfg, const char *instance,
 
 int drain_wait(const struct drain_env *env)
 {
-	struct ports gone;
+	struct tcp_ports gone;
+	int ret = stopped_ports(env, &gone);
 
-	if (stopped_ports(env, &gone))
-		return 0;
+	if (ret)
+		return ret == -ENOENT ? 0 : ret;
 	return wait_open(env, &gone);
 }
 
@@ -337,16 +308,17 @@ void drain_stop(const struct kmorph_config *cfg, const char *instance,
 void drain_describe(const struct drain_env *env, FILE *out)
 {
 	struct tcp_scan s = { 0 };
-	struct ports gone;
+	struct tcp_ports gone;
 	unsigned int port;
 
 	if (stopped_ports(env, &gone))
 		return;
 	s.on = &gone;
-	each_tcp(env->proc_net, count_open, &s);
+	if (scan_open(env, &s))
+		return;
 	fprintf(out, "draining: %lu connections left here on the ports no longer served:", s.n);
 	for (port = 0; port < 65536; port++)
-		if (ports_has(&gone, port))
+		if (tcp_ports_has(&gone, port))
 			fprintf(out, " %u", port);
 	fputc('\n', out);
 }
