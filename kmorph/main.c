@@ -16,6 +16,7 @@
 #include "kmorph/request.h"
 #include "arm.h"
 #include "client.h"
+#include "drain.h"
 #include "image.h"
 #include "mount.h"
 #include "upgrade.h"
@@ -47,8 +48,10 @@ static int status_run(const struct kmorph_config *cfg, const char *name, const s
 	if (mkfs_instance_status(fs, name, status, sizeof(status)))
 		snprintf(status, sizeof(status), "unknown");
 	printf("successor: %s (instance %s, id %u)\n", status, name, id);
-	if (cfg->standby.count)
+	if (cfg->standby.count) {
 		link_describe(name, &link_default_env, stdout);
+		drain_describe(&drain_default_env, stdout);
+	}
 
 	ret = ask_daemon(id, &reply);
 	if (ret) {
