@@ -15,10 +15,13 @@
 int console_line_attrs(struct termios *t, unsigned int baud);
 
 /*
- * Drive the line by polling: a successor has no interrupt routing for
- * legacy lines, and the 8250 driver polls a port whose IRQ is 0.
+ * Put the 8250 at I/O port port behind tty, or keep the tty's own port
+ * when port is 0, and drive the line by polling: a successor has no
+ * interrupt routing for legacy lines, and the 8250 driver polls a port
+ * whose IRQ is 0. A spawn registers no legacy ports, so the tty is an
+ * empty slot until the successor, owning the machine, fills it.
  */
-int console_poll_mode(const char *tty);
+int console_attach(const char *tty, unsigned long port);
 
 /* Start the supervisor; returns its pid or -errno. */
 pid_t console_start(const char *tty, unsigned int baud, const char *login);

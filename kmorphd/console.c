@@ -9,8 +9,10 @@
 #include <termios.h>
 #include <unistd.h>
 
+#include "kmorph/file.h"
 #include "kmorph/log.h"
 #include "kmorph/serial.h"
+#include "kmorph/uart.h"
 #include "console.h"
 
 static pid_t console_start_supervisor(const char *tty, unsigned int baud, const char *login);
@@ -89,7 +91,7 @@ static void supervise(const char *tty, unsigned int baud, const char *login)
 	}
 }
 
-int console_poll_mode(const char *tty)
+int console_attach(const char *tty, unsigned long port)
 {
 	struct serial_struct ss;
 	char path[64];
@@ -101,6 +103,21 @@ int console_poll_mode(const char *tty)
 		return -errno;
 	if (ioctl(fd, TIOCGSERIAL, &ss) < 0) {
 		ret = -errno;
+	} else if (port && (ss.port != port || ss.type == SERIAL_PORT_UNKNOWN)) {
+		ss.type = SERIAL_PORT_UNKNOWN;
+		ss.port = port;
+		ss.io_type = SERIAL_IO_PORT;
+		ss.iomem_base = NULL;
+		ss.irq = 0;
+		/* A slot the kernel left empty has no clock: the PC's 1.8432 MHz */
+		if (!ss.baud_base)
+			ss.baud_base = 115200;
+		if (ioctl(fd, TIOCSSERIAL, &ss) < 0 || ioctl(fd, TIOCSERCONFIG) < 0)
+			ret = -errno;
+		else if (ioctl(fd, TIOCGSERIAL, &ss) < 0)
+			ret = -errno;
+		else if (ss.type == SERIAL_PORT_UNKNOWN)
+			ret = -ENODEV;
 	} else if (ss.irq) {
 		ss.irq = 0;
 		if (ioctl(fd, TIOCSSERIAL, &ss) < 0)
@@ -110,15 +127,34 @@ int console_poll_mode(const char *tty)
 	return ret;
 }
 
+/* The UART the successor's early console was handed, the one the predecessor's tty used */
+static unsigned long console_cmdline_port(void)
+{
+	unsigned long port = 0;
+	char *cmdline;
+	int ret;
+
+	ret = file_read_string("/proc/cmdline", &cmdline);
+	if (!ret) {
+		ret = uart_cmdline_io_port(cmdline, &port);
+		free(cmdline);
+	}
+	if (ret)
+		log_warn("console: no 8250 I/O port in this kernel's early console (%s); "
+			 "the line keeps the port the kernel gave it", strerror(-ret));
+	return ret ? 0 : port;
+}
+
 pid_t console_start(const char *tty, unsigned int baud, const char *login)
 {
 	struct termios t;
-	int ret = console_poll_mode(tty);
+	unsigned long port = console_cmdline_port();
+	int ret = console_attach(tty, port);
 
 	if (ret)
-		log_warn("console: cannot switch %s to polling: %s", tty, strerror(-ret));
+		log_warn("console: cannot drive %s at %#lx by polling: %s", tty, port, strerror(-ret));
 	else
-		log_info("console: %s driven by polling", tty);
+		log_info("console: %s at %#lx driven by polling", tty, port);
 	if (console_line_attrs(&t, baud))
 		log_warn("console: %u baud is not a termios rate; the line keeps its speed", baud);
 	return console_start_supervisor(tty, baud, login);

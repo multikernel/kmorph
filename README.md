@@ -237,7 +237,7 @@ else has a default. `kmorph.conf.example` lists every key.
 | `network_root` | `no` | `yes` when the root is on the network, so that the successor image keeps dracut's own networking to mount it. Otherwise kmorphd alone brings the network up until the disk's network manager takes it over. |
 | `console` | | Serial line that shows the successor's kernel messages, e.g. `ttyS0` or `ttyAMA0`, or `tty0` for the screen, see [Successor console](#successor-console). |
 | `console_baud` | `115200` | Speed of that line. |
-| `console_login` | | Program run on that line after the takeover; needs an 8250 UART. Unset: no login. The image must carry it; the one kmorph builds does. |
+| `console_login` | | Program run on that line after the takeover; needs an 8250 UART at an I/O port. Unset: no login. The image must carry it; the one kmorph builds does. |
 
 ### Detection and takeover (used by kmorphd)
 
@@ -543,13 +543,15 @@ places the picture of a screen a successor was itself handed this way
 and of the ASPEED BMC display (`ast`); for other display drivers
 `kmorph arm` refuses `tty0`. A screen takes no `console_login`.
 
-With `console_login` set as well, `kmorph arm` places the legacy serial
-device in the pool and hands it to the successor, whose kernel registers
-it at boot. After the takeover kmorphd switches the line to polling,
-since the successor has no interrupt routing for it, and keeps the login
-program on it, so the serial console that showed the predecessor now
-shows the successor's shell. Polling needs the 8250 driver, so a login
-needs an 8250 UART.
+With `console_login` set as well, kmorphd puts the login program on the
+line after the takeover, so the serial console that showed the
+predecessor now shows the successor's shell. A spawn's kernel registers
+no legacy serial ports, which are its host's, so the successor's tty is an
+empty slot until then: kmorphd takes the UART's I/O port from the early
+console on the successor's command line, fills the slot with it, and
+drives the line by polling, since the successor has no interrupt routing
+for it. A login therefore needs an 8250 UART at an I/O port, and an early
+console in `cmdline` must name that port, e.g. `earlyprintk=serial,ttyS1`.
 
 Do not use `console=mktty0` in `cmdline`: that console forwards messages
 to the predecessor and, once the predecessor is dead, floods the successor

@@ -848,6 +848,21 @@ static void a_login_needs_an_8250_uart(void)
 	config_free(&cfg);
 }
 
+static void a_login_needs_an_io_port(void)
+{
+	struct mkfs fs = { sysfs };
+	char text[1024];
+
+	setup();
+	snprintf(text, sizeof(text), "cpus = 1\nmemory = 1GB\nkernel = /boot/vmlinuz\n"
+		 "console = ttyS4\nconsole_login = %s\n", login_path);
+	parse_config(text);
+	put_tty("ttyS4", "4\n", "3\n", "0xfe000000\n");
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), -EOPNOTSUPP);
+	CHECK_STREQ(calls.seq, "");
+	config_free(&cfg);
+}
+
 static void put_ast_screen(void)
 {
 	static const char resource[] = "0x0000000180000000 0x0000000181ffffff 0x0000000000140204\n";
@@ -1503,6 +1518,7 @@ TEST_MAIN({
 	RUN(an_early_console_in_cmdline_wins);
 	RUN(console_refuses_a_placeholder_port);
 	RUN(a_login_needs_an_8250_uart);
+	RUN(a_login_needs_an_io_port);
 	RUN(tty0_puts_kernel_messages_on_the_screen);
 	RUN(tty0_takes_no_login);
 	RUN(a_successor_without_the_tty_hands_on_its_own_earlycon);

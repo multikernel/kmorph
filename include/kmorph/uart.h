@@ -29,4 +29,11 @@ int uart_earlycon(const struct uart_line *u, unsigned int baud, char *out, size_
 /* cmdline's earlycon= parameter, when it names a UART by address; else -ENOENT. */
 int uart_cmdline_earlycon(const char *cmdline, char *out, size_t len);
 
+/*
+ * The I/O port of the 8250 that an earlycon= or x86 earlyprintk= in
+ * cmdline writes to. -ENOENT: no such early console; -EOPNOTSUPP: it is
+ * not an 8250 at an I/O port.
+ */
+int uart_cmdline_io_port(const char *cmdline, unsigned long *port);
+
 #endif

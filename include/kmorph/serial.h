@@ -2,10 +2,13 @@
 #define KMORPH_SERIAL_H
 
 /*
- * From uapi/linux/serial.h, carried here so a libc without kernel
- * headers (musl) still builds. TIOCGSERIAL and TIOCSSERIAL come from
- * <sys/ioctl.h> on both glibc and musl.
+ * From uapi/linux/serial.h and serial_core.h, carried here so a libc
+ * without kernel headers (musl) still builds. TIOCGSERIAL, TIOCSSERIAL
+ * and TIOCSERCONFIG come from <sys/ioctl.h> on both glibc and musl.
  */
+#define SERIAL_PORT_UNKNOWN	0
+#define SERIAL_IO_PORT		0
+
 struct serial_struct {
 	int type;
 	int line;
