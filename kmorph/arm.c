@@ -534,12 +534,13 @@ static int console_earlycon(const struct kmorph_config *cfg, const struct arm_ho
 		log_err("%s is a placeholder with no UART behind it", cfg->console);
 		return ret;
 	}
-	if (cfg->console_login && (ret || u.family != UART_8250)) {
+	if (cfg->console_login && (ret || u.family != UART_8250 || strcmp(u.access, "io"))) {
 		if (ret)
 			log_err("cannot read the UART behind %s: %s", cfg->console, strerror(-ret));
 		else
-			log_err("a login on %s needs an 8250 UART; without console_login "
-				"the line still shows the successor's kernel messages", cfg->console);
+			log_err("a login on %s needs an 8250 UART at an I/O port; without "
+				"console_login the line still shows the successor's kernel messages",
+				cfg->console);
 		return ret ? ret : -EOPNOTSUPP;
 	}
 	if (has_early_console(cfg->cmdline))

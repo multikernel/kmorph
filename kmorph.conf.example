@@ -100,5 +100,5 @@ memory  = 512MB
 #console_baud = 115200
 
 # Program run on that line after the takeover, e.g. /bin/sh for an image
-# without accounts. Needs an 8250 UART. Unset: no login.
+# without accounts. Needs an 8250 UART at an I/O port. Unset: no login.
 #console_login = /bin/sh

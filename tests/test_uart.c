@@ -91,6 +91,39 @@ static void cmdline_earlycon_needs_an_address(void)
 	CHECK_EQ(uart_cmdline_earlycon("earlycon=pl011,mmio32,0x9000000", out, 8), -ENAMETOOLONG);
 }
 
+static void cmdline_io_port_comes_from_the_early_console(void)
+{
+	unsigned long port = 0;
+
+	CHECK_EQ(uart_cmdline_io_port("ro earlycon=uart8250,io,0x3f8,115200 keep_bootcon", &port), 0);
+	CHECK_EQ(port, 0x3f8);
+	CHECK_EQ(uart_cmdline_io_port("earlycon=uart,io,0x2f8", &port), 0);
+	CHECK_EQ(port, 0x2f8);
+	CHECK_EQ(uart_cmdline_io_port("earlycon=uart8250,0x3e8,9600\n", &port), 0);
+	CHECK_EQ(port, 0x3e8);
+	CHECK_EQ(uart_cmdline_io_port("earlyprintk=serial,ttyS1,115200", &port), 0);
+	CHECK_EQ(port, 0x2f8);
+	CHECK_EQ(uart_cmdline_io_port("quiet earlyprintk=ttyS0", &port), 0);
+	CHECK_EQ(port, 0x3f8);
+	CHECK_EQ(uart_cmdline_io_port("earlyprintk=serial,0x2e8,115200", &port), 0);
+	CHECK_EQ(port, 0x2e8);
+	CHECK_EQ(uart_cmdline_io_port("earlyprintk=serial", &port), 0);
+	CHECK_EQ(port, 0x3f8);
+}
+
+static void cmdline_io_port_refuses_other_consoles(void)
+{
+	unsigned long port;
+
+	CHECK_EQ(uart_cmdline_io_port("ro quiet", &port), -ENOENT);
+	CHECK_EQ(uart_cmdline_io_port("xearlycon=uart8250,io,0x3f8", &port), -ENOENT);
+	CHECK_EQ(uart_cmdline_io_port("earlycon=uart8250,mmio32,0xfe000000", &port), -EOPNOTSUPP);
+	CHECK_EQ(uart_cmdline_io_port("earlycon=pl011,mmio32,0x9000000", &port), -EOPNOTSUPP);
+	CHECK_EQ(uart_cmdline_io_port("earlycon", &port), -ENOENT);
+	CHECK_EQ(uart_cmdline_io_port("earlyprintk=vga", &port), -EOPNOTSUPP);
+	CHECK_EQ(uart_cmdline_io_port("earlycon=uart8250,io,", &port), -EINVAL);
+}
+
 TEST_MAIN({
 	char cmd[128];
 
@@ -104,6 +137,8 @@ TEST_MAIN({
 	RUN(unknown_uart_or_access_is_refused);
 	RUN(missing_tty_is_enoent);
 	RUN(cmdline_earlycon_needs_an_address);
+	RUN(cmdline_io_port_comes_from_the_early_console);
+	RUN(cmdline_io_port_refuses_other_consoles);
 	snprintf(cmd, sizeof(cmd), "rm -rf %s", root);
 	CHECK_EQ(system(cmd), 0);
 })
