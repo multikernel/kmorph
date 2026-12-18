@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -27,6 +28,27 @@ static size_t fake_own_sockets(unsigned long *inodes, size_t max)
 	return 1;
 }
 
+/* The sockets as /proc/net/tcp would list them, which is easier to read than a table */
+static int fake_each_tcp(unsigned int states, const struct tcp_ports *only, tcp_sock_fn *fn,
+			 void *arg)
+{
+	char line[256];
+	FILE *f = fopen(tcp, "r");
+
+	if (!f)
+		return -errno;
+	while (fgets(line, sizeof(line), f)) {
+		struct tcp_sock sk;
+
+		if (sscanf(line, "%*s %*[0-9A-Fa-f]:%x %*s %x %*x:%lx %*s %*s %*s %*s %lu",
+			   &sk.port, &sk.state, &sk.backlog, &sk.inode) == 4 &&
+		    (states & 1u << sk.state) && (!only || tcp_ports_has(only, sk.port)))
+			fn(&sk, arg);
+	}
+	fclose(f);
+	return 0;
+}
+
 static int fake_talk(void *ctx, struct rtnl_req *r)
 {
 	const struct rtattr *info = rtnl_attr(&r->hdr, sizeof(struct ifinfomsg),
@@ -46,7 +68,7 @@ static int fake_ifindex(const char *name)
 
 static const struct link_env link_env = { fake_talk, fake_ifindex, root, root, state, NULL };
 static const struct drain_env env = {
-	&link_env, root, 40, drained, fake_own_sockets,
+	&link_env, fake_each_tcp, 40, drained, fake_own_sockets,
 };
 
 #define TCP_HEADER "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when " \

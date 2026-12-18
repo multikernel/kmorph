@@ -68,8 +68,9 @@ directly and needs no other tool.
   predecessor, and a successor kernel with `CONFIG_EROFS_FS=y` and
   `CONFIG_EROFS_FS_BACKED_BY_FILE=y`. For them to serve before the
   takeover, a predecessor kernel whose `mk_vnet` takes
-  `IFLA_MK_VNET_LOWER` and `IFLA_MK_VNET_DRAIN`, and a successor kernel
-  with `CONFIG_VIRTIO_NET=y`.
+  `IFLA_MK_VNET_LOWER` and `IFLA_MK_VNET_DRAIN`, with
+  `CONFIG_INET_TCP_DIAG`, and a successor kernel with
+  `CONFIG_VIRTIO_NET=y`.
 
 ## Building
 

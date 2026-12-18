@@ -6,6 +6,7 @@
 #include <stdio.h>
 
 #include "kmorph/config.h"
+#include "kmorph/sockdiag.h"
 #include "link.h"
 
 /* Present while the standby services are drained, with the ports that listened here before */
@@ -13,7 +14,9 @@
 
 struct drain_env {
 	const struct link_env *link;
-	const char *proc_net;		/* /proc/net */
+	/* Calls fn on every TCP socket here in one of the states, on only's ports if set: 0 or -errno */
+	int (*each_tcp)(unsigned int states, const struct tcp_ports *only, tcp_sock_fn *fn,
+			void *arg);
 	unsigned int settle_ms;		/* longest wait for connections still forming here */
 	const char *state_path;
 	/* The sockets of the processes this one runs under, which are not waited for */
