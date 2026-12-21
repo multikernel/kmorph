@@ -529,15 +529,17 @@ static int console_earlycon(const struct kmorph_config *cfg, const struct arm_ho
 
 /*
  * What the successor inherits of this kernel's command line: how to find
- * and start the root file system, and what user space reads there and
- * must find unchanged after the takeover. The rest describes this
- * kernel's machine, resources and boot, which the successor's own tree
- * and configuration describe anew.
+ * and start the root file system, what user space reads there and must
+ * find unchanged after the takeover, and how the IOMMUs run, which the
+ * successor takes over running and only in the mode it uses itself. The
+ * rest describes this kernel's machine, resources and boot, which the
+ * successor's own tree and configuration describe anew.
  */
 static const char *const inherited_params[] = {
 	"root", "rootfstype", "rootflags", "ro", "rw", "init", "rd.", "ip", "nfsroot",
 	"systemd.", "net.ifnames", "biosdevname",
 	"selinux", "enforcing", "apparmor", "security", "lsm", "audit",
+	"intel_iommu", "intremap", "iommu", "iommu.",
 };
 
 /* The root disk is the predecessor's until the takeover; the initramfs waits for it. */

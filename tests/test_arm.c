@@ -965,7 +965,7 @@ static void arm_inherits_root_and_user_space_words_under_the_configured_ones(voi
 {
 	static const char own[] = "BOOT_IMAGE=/vmlinuz root=UUID=1234 ro quiet splash "
 				  "crashkernel=512M console=tty0 isolcpus=2-3 net.ifnames=0 loglevel=0 "
-				  "acpi=force intel_iommu=on nvme.io_queue_depth=64 "
+				  "acpi=force nvme.io_queue_depth=64 "
 				  "rd.lvm.lv=vg/root rd.timeout=5 systemd.unit=multi-user.target\n";
 	struct mkfs fs = { sysfs };
 
@@ -977,6 +977,23 @@ static void arm_inherits_root_and_user_space_words_under_the_configured_ones(voi
 	CHECK_STREQ(calls.cmdline, "root=UUID=1234 ro net.ifnames=0 rd.lvm.lv=vg/root "
 		    "systemd.unit=multi-user.target loglevel=7 nvme.io_queue_depth=64 "
 		    "rd.retry=2147483647 rd.timeout=0 rootdelay=2147483647");
+	unlink(own_cmdline);
+	config_free(&cfg);
+}
+
+static void arm_inherits_how_the_iommu_runs_under_the_configured_words(void)
+{
+	static const char own[] = "intel_iommu=on,sm_on intremap=nosid iommu=pt iommu.strict=1 "
+				  "iommu.passthrough=0 iommufd.allow_unsafe_interrupts=1\n";
+	struct mkfs fs = { sysfs };
+
+	setup();
+	parse_config("cpus = 1\nmemory = 1GB\nkernel = /boot/vmlinuz\n"
+		     "cmdline = iommu.strict=0\n");
+	CHECK_EQ(file_write(own_cmdline, own, sizeof(own) - 1), 0);
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
+	CHECK_STREQ(calls.cmdline, "intel_iommu=on,sm_on intremap=nosid iommu=pt "
+		    "iommu.passthrough=0 iommu.strict=0");
 	unlink(own_cmdline);
 	config_free(&cfg);
 }
@@ -1454,6 +1471,7 @@ TEST_MAIN({
 	RUN(tty0_takes_no_login);
 	RUN(a_successor_without_the_tty_hands_on_its_own_earlycon);
 	RUN(arm_inherits_root_and_user_space_words_under_the_configured_ones);
+	RUN(arm_inherits_how_the_iommu_runs_under_the_configured_words);
 	RUN(arm_refuses_cpus_outside_the_pool);
 	RUN(arm_refuses_cpus_the_machine_lacks);
 	RUN(arm_refuses_more_memory_than_free);

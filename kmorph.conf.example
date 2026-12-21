@@ -28,8 +28,9 @@ memory  = 512MB
 # Parameters for the successor on top of what it inherits of this kernel's
 # command line: the root file system and init (root, ro, rw, init, rd.*,
 # ip, nfsroot), what user space reads there (systemd.*, net.ifnames,
-# biosdevname) and the security policy (selinux, enforcing, apparmor,
-# security, lsm, audit). Anything else the successor needs goes here. A
+# biosdevname), the security policy (selinux, enforcing, apparmor,
+# security, lsm, audit) and how the IOMMUs run (intel_iommu, intremap,
+# iommu, iommu.*). Anything else the successor needs goes here. A
 # parameter here replaces an inherited one of the same name. With console
 # set, kmorph adds an earlycon for that line unless this already has an
 # early console.
