@@ -1,0 +1,35 @@
+#!/bin/sh
+# Run by kmorph-upgrade.service to stop the standby units here once
+# kmorph drain sent new connections to the successor, and to start them
+# again when the handover did not happen.
+set -e
+
+DRAIN=/run/kmorph/standby-drain
+SOCKETS=/run/kmorph/standby-sockets
+
+[ -e "$DRAIN" ] || exit 0
+units=$(kmorph config standby)
+
+case "$1" in
+stop)
+	# A socket unit left listening keeps its port from counting as
+	# drained, and the connections on it would be cut without a wait.
+	# systemd may forget a stopped one, so the list is kept for the start.
+	for unit in $(systemctl show --value -p TriggeredBy -- $units); do
+		case "$unit" in
+		*.socket) ! systemctl --quiet is-active -- "$unit" || echo "$unit" ;;
+		esac
+	done > "$SOCKETS"
+	systemctl stop -- $(cat "$SOCKETS") $units
+	;;
+start)
+	# A socket unit refuses to start once its service runs
+	sockets=$(cat "$SOCKETS" 2>/dev/null) || :
+	rm -f "$SOCKETS"
+	systemctl start -- $sockets $units
+	;;
+*)
+	echo "usage: $0 stop|start" >&2
+	exit 2
+	;;
+esac

@@ -11,13 +11,13 @@ ExecStartPre=-/usr/bin/journalctl --relinquish-var
 # Without a drain the successor's are offline until the takeover, and
 # the ones here are left as they are.
 ExecStartPre=/usr/bin/kmorph drain
-ExecStartPre=/bin/sh -c '[ ! -e /run/kmorph/standby-drain ] || systemctl stop -- $$(/usr/bin/kmorph config standby)'
+ExecStartPre=/usr/lib/kmorph/kmorph-standby-units stop
 ExecStart=/usr/bin/kmorph upgrade
 # How long the standby units' connections here may take to end; past it
 # the upgrade is aborted and they serve here again
 TimeoutStartSec=5min
 # Reached only when the handover did not happen. A listener is back
 # before new connections are.
-ExecStopPost=-/bin/sh -c '[ ! -e /run/kmorph/standby-drain ] || systemctl start -- $$(/usr/bin/kmorph config standby)'
+ExecStopPost=-/usr/lib/kmorph/kmorph-standby-units start
 ExecStopPost=-/usr/bin/kmorph undrain
 ExecStopPost=-/usr/bin/journalctl --flush

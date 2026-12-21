@@ -393,8 +393,9 @@ ranges until the takeover.
 
 `kmorph-upgrade.service` sends every new connection to the successor,
 lets the predecessor's pending ones be accepted, then stops the `standby`
-units here. Meanwhile no service of the predecessor gets new connections on these
-interfaces, ssh included. A connection still here at the takeover is
+units here, along with the socket units that activate them. Meanwhile no
+service of the predecessor gets new connections on these interfaces, ssh
+included. A connection still here at the takeover is
 cut, while one in the successor only stalls through it, so
 `kmorph upgrade` first waits for the connections the units leave open,
 such as sshd's sessions, on the ports that listened at the drain and that
