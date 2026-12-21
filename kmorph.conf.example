@@ -25,17 +25,15 @@ cpus    = 1
 # successor image.
 memory  = 512MB
 
-# Parameters for the successor on top of this kernel's own command line,
-# which kmorph copies less what describes this kernel's own resources and
-# boot (BOOT_IMAGE, initrd, crashkernel, mem, hugepages, isolcpus, the
-# consoles and the like). A parameter here replaces the copied ones of the
-# same name. With console set, kmorph adds an earlycon for that line
-# unless this already has an early console.
+# Parameters for the successor on top of what it inherits of this kernel's
+# command line: the root file system and init (root, ro, rw, init, rd.*,
+# ip, nfsroot), what user space reads there (systemd.*, net.ifnames,
+# biosdevname) and the security policy (selinux, enforcing, apparmor,
+# security, lsm, audit). Anything else the successor needs goes here. A
+# parameter here replaces an inherited one of the same name. With console
+# set, kmorph adds an earlycon for that line unless this already has an
+# early console.
 #cmdline = loglevel=7 printk.devkmsg=on
-
-# Further parameter names left out of the copy. * copies nothing, so that
-# cmdline is the whole command line.
-#cmdline_drop = splash
 
 # Devices the successor owns from boot, comma separated: PCI addresses
 # or the names sysfs knows them by (a network interface, a block device,

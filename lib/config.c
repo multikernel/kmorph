@@ -70,8 +70,6 @@ static int parse_daxfs(const char *value, struct strlist *out)
 
 static struct strlist *config_list(struct kmorph_config *c, const char *key)
 {
-	if (!strcmp(key, "cmdline_drop"))
-		return &c->cmdline_drop;
 	if (!strcmp(key, "devices"))
 		return &c->devices;
 	if (!strcmp(key, "modules"))
@@ -281,7 +279,6 @@ void config_free(struct kmorph_config *c)
 	free(c->kernel);
 	free(c->initrd);
 	free(c->cmdline);
-	strlist_free(&c->cmdline_drop);
 	strlist_free(&c->devices);
 	strlist_free(&c->modules);
 	strlist_free(&c->standby);

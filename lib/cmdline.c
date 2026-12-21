@@ -9,10 +9,12 @@ static bool is_blank(char ch)
 	return ch == ' ' || ch == '\t' || ch == '\n';
 }
 
-static bool has_name(const char *word, const char *name)
+bool cmdline_named(const char *word, const char *name)
 {
 	size_t n = strcspn(name, "=");
 
+	if (n && name[n - 1] == '.')
+		return !strncmp(word, name, n);
 	return !strncmp(word, name, n) && (word[n] == '\0' || word[n] == '=');
 }
 
@@ -75,7 +77,7 @@ bool cmdline_has(const struct cmdline *c, const char *name)
 	size_t i;
 
 	for (i = 0; i < c->count; i++)
-		if (has_name(c->words[i], name))
+		if (cmdline_named(c->words[i], name))
 			return true;
 	return false;
 }
@@ -85,7 +87,7 @@ void cmdline_remove(struct cmdline *c, const char *name)
 	size_t i, kept = 0;
 
 	for (i = 0; i < c->count; i++) {
-		if (has_name(c->words[i], name))
+		if (cmdline_named(c->words[i], name))
 			free(c->words[i]);
 		else
 			c->words[kept++] = c->words[i];
