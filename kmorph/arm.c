@@ -528,15 +528,16 @@ static int console_earlycon(const struct kmorph_config *cfg, const struct arm_ho
 }
 
 /*
- * Parameters describing this kernel's own resources and boot, which would
- * be wrong in the successor or eat its memory; the console ones are the
- * host's, and the successor gets its own earlycon.
+ * What the successor inherits of this kernel's command line: how to find
+ * and start the root file system, and what user space reads there and
+ * must find unchanged after the takeover. The rest describes this
+ * kernel's machine, resources and boot, which the successor's own tree
+ * and configuration describe anew.
  */
-static const char *const host_only_params[] = {
-	"BOOT_IMAGE", "initrd", "crashkernel", "mem", "memmap", "cma", "kernelcore",
-	"movablecore", "hugepages", "hugepagesz", "default_hugepagesz", "isolcpus",
-	"nohz_full", "rcu_nocbs", "irqaffinity", "maxcpus", "nr_cpus", "possible_cpus",
-	"console", "earlycon", "earlyprintk", "keep_bootcon", "resume", "resume_offset",
+static const char *const inherited_params[] = {
+	"root", "rootfstype", "rootflags", "ro", "rw", "init", "rd.", "ip", "nfsroot",
+	"systemd.", "net.ifnames", "biosdevname",
+	"selinux", "enforcing", "apparmor", "security", "lsm", "audit",
 };
 
 /* The root disk is the predecessor's until the takeover; the initramfs waits for it. */
@@ -544,16 +545,28 @@ static const char *const root_wait_params[] = {
 	"rd.retry=2147483647", "rd.timeout=0", "rootdelay=2147483647",
 };
 
-static int copy_own_cmdline(const struct kmorph_config *cfg, const struct arm_hooks *h,
-			    struct cmdline *line)
+static bool host_only(const char *word)
+{
+	size_t i;
+
+	/* The successor waits for the takeover, however long the host waited */
+	for (i = 0; i < sizeof(root_wait_params) / sizeof(root_wait_params[0]); i++)
+		if (cmdline_named(word, root_wait_params[i]))
+			return true;
+	for (i = 0; i < sizeof(inherited_params) / sizeof(inherited_params[0]); i++)
+		if (cmdline_named(word, inherited_params[i]))
+			return false;
+	return true;
+}
+
+static int copy_own_cmdline(const struct arm_hooks *h, struct cmdline *line)
 {
 	char *own;
-	size_t i;
 	int ret;
 
 	line->words = NULL;
 	line->count = 0;
-	if (!h->cmdline_path || strlist_has(&cfg->cmdline_drop, "*"))
+	if (!h->cmdline_path)
 		return 0;
 	ret = file_read_string(h->cmdline_path, &own);
 	if (ret) {
@@ -563,20 +576,14 @@ static int copy_own_cmdline(const struct kmorph_config *cfg, const struct arm_ho
 	}
 	ret = cmdline_split(own, line);
 	free(own);
-	if (ret)
-		return ret;
-	for (i = 0; i < sizeof(host_only_params) / sizeof(host_only_params[0]); i++)
-		cmdline_remove(line, host_only_params[i]);
-	/* A kernel that took over still names what its predecessor had mounted */
-	cmdline_remove_if(line, daxmounts_is_word);
-	for (i = 0; i < cfg->cmdline_drop.count; i++)
-		cmdline_remove(line, cfg->cmdline_drop.items[i]);
-	return 0;
+	if (!ret)
+		cmdline_remove_if(line, host_only);
+	return ret;
 }
 
 /*
- * This kernel's command line less what is host-only, the configured one on
- * top, replacing words of the same name, and what the root wait, the
+ * What the successor inherits of this kernel's command line, the configured
+ * one on top, replacing words of the same name, and what the root wait, the
  * console and the dump need. NULL in out: an empty command line.
  */
 static bool cmdline_has_word(const struct cmdline *line, const char *word)
@@ -611,7 +618,7 @@ static int successor_cmdline(const struct kmorph_config *cfg, const struct arm_h
 	size_t i;
 	int ret;
 
-	ret = copy_own_cmdline(cfg, h, &line);
+	ret = copy_own_cmdline(h, &line);
 	if (!ret && cfg->cmdline)
 		ret = cmdline_split(cfg->cmdline, &mine);
 	for (i = 0; !ret && i < mine.count; i++)

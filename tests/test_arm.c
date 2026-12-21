@@ -961,24 +961,22 @@ static void a_successor_without_the_tty_hands_on_its_own_earlycon(void)
 	config_free(&cfg);
 }
 
-static void arm_copies_its_own_cmdline_under_the_configured_one(void)
+static void arm_inherits_root_and_user_space_words_under_the_configured_ones(void)
 {
 	static const char own[] = "BOOT_IMAGE=/vmlinuz root=UUID=1234 ro quiet splash "
-				  "crashkernel=512M console=tty0 isolcpus=2-3 net.ifnames=0 loglevel=0\n";
+				  "crashkernel=512M console=tty0 isolcpus=2-3 net.ifnames=0 loglevel=0 "
+				  "acpi=force intel_iommu=on nvme.io_queue_depth=64 "
+				  "rd.lvm.lv=vg/root rd.timeout=5 systemd.unit=multi-user.target\n";
 	struct mkfs fs = { sysfs };
 
 	setup();
 	parse_config("cpus = 1\nmemory = 1GB\nkernel = /boot/vmlinuz\n"
-		     "cmdline = loglevel=7 rd.timeout=30\ncmdline_drop = splash\n");
+		     "cmdline = loglevel=7 nvme.io_queue_depth=64\n");
 	CHECK_EQ(file_write(own_cmdline, own, sizeof(own) - 1), 0);
 	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
-	CHECK_STREQ(calls.cmdline, "root=UUID=1234 ro quiet net.ifnames=0 loglevel=7 rd.timeout=30 "
-		    "rd.retry=2147483647 rootdelay=2147483647");
-
-	parse_config("cpus = 1\nmemory = 1GB\nkernel = /boot/vmlinuz\n"
-		     "cmdline = quiet\ncmdline_drop = *\n");
-	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
-	CHECK_STREQ(calls.cmdline, "quiet");
+	CHECK_STREQ(calls.cmdline, "root=UUID=1234 ro net.ifnames=0 rd.lvm.lv=vg/root "
+		    "systemd.unit=multi-user.target loglevel=7 nvme.io_queue_depth=64 "
+		    "rd.retry=2147483647 rd.timeout=0 rootdelay=2147483647");
 	unlink(own_cmdline);
 	config_free(&cfg);
 }
@@ -1455,7 +1453,7 @@ TEST_MAIN({
 	RUN(tty0_puts_kernel_messages_on_the_screen);
 	RUN(tty0_takes_no_login);
 	RUN(a_successor_without_the_tty_hands_on_its_own_earlycon);
-	RUN(arm_copies_its_own_cmdline_under_the_configured_one);
+	RUN(arm_inherits_root_and_user_space_words_under_the_configured_ones);
 	RUN(arm_refuses_cpus_outside_the_pool);
 	RUN(arm_refuses_cpus_the_machine_lacks);
 	RUN(arm_refuses_more_memory_than_free);

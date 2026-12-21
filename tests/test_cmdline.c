@@ -70,9 +70,19 @@ static void words_are_removed_by_what_they_say(void)
 	cmdline_free(&c);
 }
 
+static void a_name_ending_in_a_dot_names_all_under_it(void)
+{
+	CHECK(cmdline_named("rd.lvm.lv=vg/root", "rd."));
+	CHECK(cmdline_named("rd.break", "rd."));
+	CHECK(!cmdline_named("rdinit=/init", "rd."));
+	CHECK(!cmdline_named("rd", "rd."));
+	CHECK(!cmdline_named("rd.lvm.lv=vg/root", "rd"));
+}
+
 TEST_MAIN({
 	RUN(words_split_at_blanks_outside_quotes);
 	RUN(names_match_whole_and_before_the_equals);
 	RUN(add_keeps_a_word_already_named);
 	RUN(words_are_removed_by_what_they_say);
+	RUN(a_name_ending_in_a_dot_names_all_under_it);
 })

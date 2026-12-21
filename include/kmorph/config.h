@@ -17,8 +17,7 @@ struct kmorph_config {
 	uint64_t memory;
 	char *kernel;
 	char *initrd;
-	char *cmdline;		/* on top of this kernel's own command line */
-	struct strlist cmdline_drop;	/* names left out of that copy; "*": copy nothing */
+	char *cmdline;		/* on top of what it inherits of this kernel's command line */
 	struct strlist devices;	/* PCI ids handed to the successor */
 	struct strlist modules;	/* kernel modules the image builders add; unused by kmorph itself */
 	struct strlist standby;	/* units the successor runs before the takeover */

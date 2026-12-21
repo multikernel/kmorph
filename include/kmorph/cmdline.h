@@ -14,7 +14,11 @@ struct cmdline {
 int cmdline_split(const char *s, struct cmdline *out);
 void cmdline_free(struct cmdline *c);
 
-/* name may be a whole word, of which only the name counts. */
+/*
+ * name may be a whole word, of which only the name counts. A name ending
+ * in '.' names every parameter under it, such as "rd." or "systemd.".
+ */
+bool cmdline_named(const char *word, const char *name);
 bool cmdline_has(const struct cmdline *c, const char *name);
 void cmdline_remove(struct cmdline *c, const char *name);
 void cmdline_remove_if(struct cmdline *c, bool (*match)(const char *word));
