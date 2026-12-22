@@ -52,8 +52,9 @@ directly and needs no other tool.
 ## Requirements
 
 - A multikernel Linux kernel built with `CONFIG_MULTIKERNEL=y` and
-  `CONFIG_MULTIKERNEL_VSOCKETS=y`, with the host tree interface (the
-  `multikernel,host-tree` node in instance-create), on x86-64 or arm64.
+  `CONFIG_MULTIKERNEL_VSOCKETS=y`, or `=m` with `mk_transport` loaded, with
+  the host tree interface (the `multikernel,host-tree` node in
+  instance-create), on x86-64 or arm64.
   `CONFIG_CRASH_DUMP=y` for registers and VMCOREINFO in the dump.
 - In the successor kernel: the multikernel filesystem and the vsock
   transport, built in or as modules the successor image carries, and the

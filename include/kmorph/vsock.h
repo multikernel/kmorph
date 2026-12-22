@@ -17,6 +17,7 @@ int vsock_multikernel_socket(int flags);
 #endif
 
 #define VSOCK_CID_ANY ((unsigned int)-1)
+#define VSOCK_CID_NO_INSTANCE ((unsigned int)-2)
 #define VSOCK_SO_CONNECT_TIMEOUT_OLD 6
 
 /* Multikernel additions: a socket opts into the cross-kernel transport. */
@@ -36,5 +37,8 @@ struct sockaddr_vsock {
 
 /* A vsock stream socket bound to the multikernel transport, or -errno. */
 int vsock_multikernel_socket(int flags);
+
+/* 0 when this kernel has the multikernel transport, or -errno; may load it. */
+int vsock_multikernel_check(void);
 
 #endif

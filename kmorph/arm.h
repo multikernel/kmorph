@@ -13,6 +13,8 @@
 
 /* The syscalls and paths arming needs, injectable for tests. */
 struct arm_hooks {
+	/* 0 when this kernel can answer the successor's probes, or -errno. */
+	int (*check_transport)(void);
 	int (*open_kernel)(const char *path);
 	/* Returns the instance's descriptor, which start takes. */
 	int (*kexec_load)(int kernel_fd, int initrd_fd, const char *cmdline, int mk_id);

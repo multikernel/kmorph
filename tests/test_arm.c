@@ -39,6 +39,13 @@ static void record(char c)
 		calls.seq[n] = c;
 }
 
+static int transport_error;
+
+static int fake_check_transport(void)
+{
+	return transport_error;
+}
+
 static int fake_open_kernel(const char *path)
 {
 	(void)path;
@@ -75,6 +82,7 @@ static int fake_load_image(void **image, size_t *len)
 }
 
 static const struct arm_hooks hooks = {
+	.check_transport = fake_check_transport,
 	.open_kernel = fake_open_kernel,
 	.kexec_load = fake_kexec_load,
 	.start = fake_start,
@@ -1295,6 +1303,22 @@ static void arm_needs_kernel_cpus_and_memory(void)
 	config_free(&cfg);
 }
 
+static void arm_refuses_a_host_without_the_vsock_transport(void)
+{
+	struct mkfs fs = { sysfs };
+	char created[600];
+
+	setup();
+	snprintf(created, sizeof(created), "%s/overlays/new", sysfs);
+	unlink(created);
+	transport_error = -ENODEV;
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), -ENODEV);
+	transport_error = 0;
+	CHECK_STREQ(calls.seq, "");
+	CHECK(access(created, F_OK) < 0);
+	config_free(&cfg);
+}
+
 static void disarm_of_a_loaded_instance_skips_the_halt(void)
 {
 	struct mkfs fs = { sysfs };
@@ -1485,6 +1509,7 @@ TEST_MAIN({
 	RUN(arm_refuses_a_missing_image_before_creating_the_instance);
 	RUN(device_names_resolve_to_pci_addresses);
 	RUN(arm_needs_kernel_cpus_and_memory);
+	RUN(arm_refuses_a_host_without_the_vsock_transport);
 	RUN(memory_must_hold_three_times_the_image);
 	RUN(disarm_of_a_loaded_instance_skips_the_halt);
 	RUN(disarm_of_a_bare_instance_only_removes_it);

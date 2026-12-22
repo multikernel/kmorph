@@ -28,6 +28,7 @@
 #include "kmorph/stlink.h"
 #include "kmorph/uart.h"
 #include "kmorph/vmlinux.h"
+#include "kmorph/vsock.h"
 #include "arm.h"
 #include "image.h"
 
@@ -43,6 +44,7 @@ static int net_snapshot(const struct strlist *skip, char **text)
 }
 
 const struct arm_hooks arm_default_hooks = {
+	.check_transport = vsock_multikernel_check,
 	.open_kernel = vmlinux_open,
 	.kexec_load = mksys_kexec_load,
 	.start = mksys_start,
@@ -956,6 +958,13 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 	if (!cfg->kernel || !cfg->cpus.count || !cfg->memory) {
 		log_err("config needs kernel, cpus and memory to arm a successor");
 		return -EINVAL;
+	}
+	/* A successor whose probes go unanswered takes this kernel for dead */
+	ret = h->check_transport();
+	if (ret) {
+		log_err("this kernel has no multikernel vsock transport (%s); is mk_transport loaded?",
+			strerror(-ret));
+		return ret;
 	}
 	ret = console_earlycon(cfg, h, earlycon, sizeof(earlycon));
 	if (ret)
