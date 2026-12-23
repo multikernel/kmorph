@@ -136,12 +136,10 @@ build_standby() {
 	command -v mkfs.erofs >/dev/null || { warn "mkfs.erofs not found (erofs-utils)"; return 1; }
 	command -v dracut >/dev/null || { warn "the standby image needs dracut"; return 1; }
 	# The image's first stage has no libc.
-	KMORPHD=$(command -v kmorphd) || { warn "kmorphd not found"; return 1; }
 	if ldd "$KMORPHD" >/dev/null 2>&1; then
 		warn "$KMORPHD is not a static executable"
 		return 1
 	fi
-	export KMORPHD
 	standby_root_ok || return 1
 
 	tmp=$(mktemp -d) || return 1
@@ -208,6 +206,10 @@ build_standby() {
 	echo "kmorph-mkimage: standby image $IMAGE ($(du -h "$tmp/initrd/standby.erofs" | cut -f1) root) for: $standby"
 }
 
+# The hooks copy this one, so that the manifest names the file in the image.
+KMORPHD=$(command -v kmorphd) || { warn "kmorphd not found"; exit 1; }
+export KMORPHD
+
 mkdir -p "$(dirname "$IMAGE")"
 if [ -n "$standby" ]; then
 	build_standby
@@ -218,7 +220,7 @@ fi
 omit=(--omit "network systemd-networkd network-manager network-legacy")
 [ "$(conf_key network_root)" = yes ] && omit=()
 
-command -v kmorphd > "$MANIFEST.tmp"
+echo "$KMORPHD" > "$MANIFEST.tmp"
 if command -v dracut >/dev/null 2>&1; then
 	dracut --force --add kmorph "${omit[@]}" --kver "$version" "$IMAGE"
 elif command -v mkinitramfs >/dev/null 2>&1; then

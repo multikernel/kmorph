@@ -29,7 +29,7 @@ installkernel() {
 install() {
 	local unit=kmorphd-initrd.service conf=${KMORPH_CONF:-/etc/kmorph/kmorph.conf}
 
-	inst_binary /usr/bin/kmorphd
+	inst_binary "$KMORPHD" /usr/bin/kmorphd
 	[ -f "$conf" ] && inst_simple "$conf" /etc/kmorph/kmorph.conf
 	mkdir -p "$initdir$systemdsystemunitdir/initrd.target.wants"
 	inst_simple "$moddir/$unit" "$systemdsystemunitdir/$unit"
