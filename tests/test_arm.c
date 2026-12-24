@@ -969,6 +969,25 @@ static void a_successor_without_the_tty_hands_on_its_own_earlycon(void)
 	config_free(&cfg);
 }
 
+/* On x86 the 8250 driver registers ttyS0 with or without a UART. */
+static void a_successor_with_an_empty_tty_slot_hands_on_its_own_earlycon(void)
+{
+	static const char own[] = "earlycon=uart8250,io,0x3f8,115200 keep_bootcon\n";
+	struct mkfs fs = { sysfs };
+
+	setup();
+	parse_config("cpus = 1\nmemory = 1GB\nkernel = /boot/vmlinuz\nconsole = ttyS0\n");
+	put_tty("ttyS0", "0\n", "0\n", "0x0\n");
+	CHECK_EQ(file_write(own_cmdline, own, sizeof(own) - 1), 0);
+	put_own_host_tree();
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
+	CHECK_STREQ(calls.cmdline, "earlycon=uart8250,io,0x3f8,115200 keep_bootcon");
+	remove_own_host_tree();
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), -ENODEV);
+	unlink(own_cmdline);
+	config_free(&cfg);
+}
+
 static void arm_inherits_root_and_user_space_words_under_the_configured_ones(void)
 {
 	static const char own[] = "BOOT_IMAGE=/vmlinuz root=UUID=1234 ro quiet splash "
@@ -1494,6 +1513,7 @@ TEST_MAIN({
 	RUN(tty0_puts_kernel_messages_on_the_screen);
 	RUN(tty0_takes_no_login);
 	RUN(a_successor_without_the_tty_hands_on_its_own_earlycon);
+	RUN(a_successor_with_an_empty_tty_slot_hands_on_its_own_earlycon);
 	RUN(arm_inherits_root_and_user_space_words_under_the_configured_ones);
 	RUN(arm_inherits_how_the_iommu_runs_under_the_configured_words);
 	RUN(arm_refuses_cpus_outside_the_pool);

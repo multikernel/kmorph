@@ -483,7 +483,8 @@ static int read_screen(const struct kmorph_config *cfg, const struct arm_hooks *
  * The earlycon that puts the successor's kernel messages on the console
  * line, or an empty one when the command line already has an early
  * console. A successor arming the next one may have no driver on the
- * UART and so no tty for it, but it booted with the earlycon to hand on.
+ * UART and so no tty for it, or on x86 an empty slot in its place, but it
+ * booted with the earlycon to hand on.
  */
 static int console_earlycon(const struct kmorph_config *cfg, const struct arm_hooks *h,
 			    char *out, size_t len)
@@ -502,6 +503,8 @@ static int console_earlycon(const struct kmorph_config *cfg, const struct arm_ho
 		return -EOPNOTSUPP;
 	}
 	ret = uart_read(h->class_root, cfg->console, &u);
+	if (ret == -ENODEV && h->own_host_tree && !access(h->own_host_tree, F_OK))
+		ret = -ENOENT;
 	if (ret == -ENODEV) {
 		log_err("%s is a placeholder with no UART behind it", cfg->console);
 		return ret;
