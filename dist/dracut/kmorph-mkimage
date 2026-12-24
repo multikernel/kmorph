@@ -12,6 +12,9 @@
 # --if-stale builds only when the image is missing or stale: built for
 # other settings, or older than a file it was built from. --check
 # prints why the image is stale and exits 1, or exits 0 when current.
+#
+# A failed build exits 1 and leaves the image there was, or exits 2 when
+# that one lacks the vsock transport and cannot serve in its place.
 IMAGE=/var/lib/kmorph/successor.img
 MANIFEST="$IMAGE.files"
 STAMP="$IMAGE.stamp"
@@ -34,12 +37,20 @@ fi
 [ -n "$version" ] || version=$(uname -r)
 standby=$(conf_key standby)
 
+# Only a modular transport shows here. A kernel without the metadata may
+# have it built in, or not at all, which arm finds out.
+transport=
+case "$(modinfo -k "$version" -F filename mk_transport 2>/dev/null)" in
+/*) transport=module ;;
+esac
+
 # What the image depends on beyond the files it was built from.
 stamp() {
 	echo "kernel=$version"
 	echo "standby=$standby"
 	echo "standby_files=$(conf_key standby_files)"
 	echo "modules=$(conf_key modules)"
+	echo "transport=$transport"
 	echo "network_root=$(conf_key network_root)"
 }
 
@@ -69,6 +80,13 @@ case "$mode" in
 esac
 
 warn() { echo "kmorph-mkimage: $*" >&2; }
+
+# The image builders only warn about a module they leave out.
+lists_transport() {
+	[ -z "$transport" ] || "$@" | grep '/mk_transport\.ko' >/dev/null && return
+	warn "mk_transport did not make it into the image"
+	return 1
+}
 
 # The switch mounts the root by itself: a plain partition or disk only.
 standby_root_ok() {
@@ -174,6 +192,7 @@ build_standby() {
 	staging="$tmp/root"
 	mkdir "$staging"
 	(cd "$staging" && cpio -id --quiet < "$tmp/standby.cpio") || return 1
+	lists_transport find "$staging" -name '*.ko*' || return 1
 
 	# A regular system, not an initrd, running only what standby names.
 	rm -f "$staging/etc/initrd-release" "$staging/usr/lib/initrd-release" "$staging/etc/os-release"
@@ -206,28 +225,43 @@ build_standby() {
 	echo "kmorph-mkimage: standby image $IMAGE ($(du -h "$tmp/initrd/standby.erofs" | cut -f1) root) for: $standby"
 }
 
-# The hooks copy this one, so that the manifest names the file in the image.
-KMORPHD=$(command -v kmorphd) || { warn "kmorphd not found"; exit 1; }
-export KMORPHD
+build_distro() {
+	local omit list
 
-mkdir -p "$(dirname "$IMAGE")"
-if [ -n "$standby" ]; then
-	build_standby
-	exit
-fi
-# kmorphd brings the network up as the predecessor left it, and the
-# disk's network manager takes it over; dracut's would fight both.
-omit=(--omit "network systemd-networkd network-manager network-legacy")
-[ "$(conf_key network_root)" = yes ] && omit=()
+	# kmorphd brings the network up as the predecessor left it, and the
+	# disk's network manager takes it over; dracut's would fight both.
+	omit=(--omit "network systemd-networkd network-manager network-legacy")
+	[ "$(conf_key network_root)" = yes ] && omit=()
 
-echo "$KMORPHD" > "$MANIFEST.tmp"
-if command -v dracut >/dev/null 2>&1; then
-	dracut --force --add kmorph "${omit[@]}" --kver "$version" "$IMAGE"
-elif command -v mkinitramfs >/dev/null 2>&1; then
-	KMORPH_IMAGE=1 mkinitramfs -o "$IMAGE" "$version"
-else
-	echo "kmorph-mkimage: neither dracut nor mkinitramfs found" >&2
-	false
-fi || { rm -f "$MANIFEST.tmp"; exit 1; }
-mv "$MANIFEST.tmp" "$MANIFEST"
-stamp > "$STAMP"
+	if command -v dracut >/dev/null 2>&1; then
+		list=lsinitrd
+		dracut --force --add kmorph "${omit[@]}" --kver "$version" "$IMAGE.tmp"
+	elif command -v mkinitramfs >/dev/null 2>&1; then
+		list=lsinitramfs
+		KMORPH_IMAGE=1 mkinitramfs -o "$IMAGE.tmp" "$version"
+	else
+		warn "neither dracut nor mkinitramfs found"
+		false
+	fi && lists_transport "$list" "$IMAGE.tmp" || { rm -f "$IMAGE.tmp"; return 1; }
+	mv "$IMAGE.tmp" "$IMAGE"
+	echo "$KMORPHD" > "$MANIFEST"
+	stamp > "$STAMP"
+}
+
+build() {
+	# The hooks copy this one, so that the manifest names the file in the image.
+	KMORPHD=$(command -v kmorphd) || { warn "kmorphd not found"; return 1; }
+	KMORPH_MODULES="${transport:+mk_transport }$(conf_key modules)"
+	export KMORPHD KMORPH_MODULES
+
+	mkdir -p "$(dirname "$IMAGE")"
+	if [ -n "$standby" ]; then
+		build_standby
+	else
+		build_distro
+	fi
+}
+
+build && exit
+[ -z "$transport" ] || grep -qx "transport=$transport" "$STAMP" 2>/dev/null || exit 2
+exit 1

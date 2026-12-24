@@ -12,13 +12,8 @@ depends() {
 	echo systemd
 }
 
-# Modules the config asks for: the vsock transport when it is one,
-# drivers for devices handed to the successor.
 installkernel() {
-	local mods
-
-	mods=$(kmorph config modules)
-	[ -n "$mods" ] && hostonly='' instmods $mods
+	[ -n "$KMORPH_MODULES" ] && hostonly='' instmods $KMORPH_MODULES
 	return 0
 }
 

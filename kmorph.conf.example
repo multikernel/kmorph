@@ -42,9 +42,9 @@ memory  = 512MB
 #devices = enp9s0
 
 # Kernel modules the distro image builders add to the successor image,
-# comma separated: the vsock transport when it is a module, drivers for
-# devices handed to the successor. Ignored with initrd.
-#modules = mk_transport
+# comma separated, such as drivers for devices handed to the successor.
+# The vsock transport needs no mention. Ignored with initrd.
+#modules = igb
 
 # systemd units the successor runs before the takeover, from a standby
 # image kmorph arm builds, so that they are already up when it happens.

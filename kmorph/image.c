@@ -10,6 +10,9 @@
 #include "kmorph/log.h"
 #include "image.h"
 
+/* Its exit status when the build failed and the image there was cannot serve either */
+#define MKIMAGE_UNUSABLE 2
+
 /* Its exit status, or -errno when it could not run. */
 static int mkimage(const char *mode)
 {
@@ -32,6 +35,10 @@ int image_load(void **image, size_t *len)
 {
 	int ret = mkimage("--if-stale");
 
+	if (ret == MKIMAGE_UNUSABLE) {
+		log_err("kmorph-mkimage failed, and no image with the vsock transport was built before");
+		return -EIO;
+	}
 	if (ret) {
 		if (access(KMORPH_INITRD_PATH, F_OK)) {
 			log_err("no successor image at %s, and kmorph-mkimage could not build it",

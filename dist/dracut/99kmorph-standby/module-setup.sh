@@ -17,12 +17,17 @@ depends() {
 	done
 }
 
+installkernel() {
+	[ -n "$KMORPH_MODULES" ] && hostonly='' instmods $KMORPH_MODULES
+	return 0
+}
+
 install() {
 	local unit
 
 	inst_multiple mount umount pivot_root systemctl sysctl sleep cut \
 		readlink sed tr mkdir cat
-	inst_multiple -o e2fsck
+	inst_multiple -o e2fsck modprobe
 	inst_simple "$moddir/kmorph-switch" /usr/lib/kmorph/kmorph-switch
 	# The disk's network manager finds the standby link as udev saw it here
 	inst_rules 85-kmorph.rules

@@ -57,7 +57,7 @@ directly and needs no other tool.
   instance-create), on x86-64 or arm64.
   `CONFIG_CRASH_DUMP=y` for registers and VMCOREINFO in the dump.
 - In the successor kernel: the multikernel filesystem and the vsock
-  transport, built in or as modules the successor image carries, and the
+  transport, built in or as modules, and the
   serial driver for the [console](#successor-console) built in, since
   earlycon comes up before any module; for `console = tty0`,
   `CONFIG_DRM_SIMPLEDRM` and `CONFIG_FRAMEBUFFER_CONSOLE` built in, and a
@@ -146,7 +146,8 @@ The successor boots the distro's own initramfs with kmorphd inside, kept at
 arm` builds it with dracut or mkinitramfs, whichever the host has, when it
 is missing or stale, that is when it was built for another kernel or other
 `modules`, `standby`, `standby_files` or `network_root`, or when kmorphd or
-another file it was built from has changed since. The config is appended at every arm, so
+another file it was built from has changed since. A vsock transport that is
+a module of the successor's kernel goes into the image on its own. The config is appended at every arm, so
 changing it never leaves the image stale.
 
 In the successor, the initramfs's init starts kmorphd and holds its boot on
@@ -165,7 +166,8 @@ named services while the successor is armed; see
 or mkinitramfs, or for testing. kmorph loads it as it is, with the config
 and the network identity appended. Its init must be kmorphd, or start
 kmorphd and hold its boot on `kmorphd --wait` until the takeover, and it
-must carry the modules the successor kernel needs and the `console_login`
+must carry the modules the successor kernel needs, the vsock transport
+included where it is one, and the `console_login`
 program.
 
 ## Upgrading the kernel
@@ -229,7 +231,7 @@ else has a default. `kmorph.conf.example` lists every key.
 | `initrd` | | An image of the operator's own, loaded as it is in place of the one kmorph builds. See [The successor image](#the-successor-image). |
 | `cmdline` | | Parameters for the successor on top of what it inherits of this kernel's command line: the root file system and init (`root`, `rootfstype`, `rootflags`, `ro`, `rw`, `init`, `rd.*`, `ip`, `nfsroot`), what user space reads there (`systemd.*`, `net.ifnames`, `biosdevname`), the security policy (`selinux`, `enforcing`, `apparmor`, `security`, `lsm`, `audit`) and how the IOMMUs run (`intel_iommu`, `intremap`, `iommu`, `iommu.*`). The rest describes this kernel's machine, resources and boot, which the successor's own tree describes anew; a driver option or anything else the successor needs goes here. A parameter here replaces an inherited one of the same name. With `root` in the result, kmorph adds `rd.retry`, `rd.timeout` and `rootdelay` values that keep the initramfs waiting for the root disk until the takeover; with `console` set, an earlycon for it, see [Successor console](#successor-console); with `dump` set, `iomem=relaxed`; for every DAXFS it keeps, a `kmorph.daxfs` word, see [Files that outlive the kernel](#files-that-outlive-the-kernel). `kmorph arm` prints the result. |
 | `devices` | | Devices handed to the successor, comma separated, as PCI addresses (`0000:09:00.0`) or as the names sysfs knows them by: a network interface (`enp61s0f1`), a block device (`nvme0n1`), a framebuffer (`fb0`), a USB bus (`usb1`). A name resolves to the PCI function behind it. The successor owns these from boot, a NIC to be reachable while armed for instance; it adopts every other device at the takeover. |
-| `modules` | | Kernel modules the distro image builders add to the successor image, comma separated: the vsock transport when it is a module, drivers for devices in `devices`. Ignored with `initrd`, whose image carries its own. |
+| `modules` | | Kernel modules the distro image builders add to the successor image, comma separated, such as drivers for devices in `devices`. The vsock transport needs no mention. Ignored with `initrd`, whose image carries its own. |
 | `standby` | | systemd units the successor runs before the takeover, comma separated. See [Standby services](#standby-services). |
 | `standby_files` | | Further files or directories the standby image carries, such as plugins from a package other than the unit's. |
 | `standby_interfaces` | the interface holding the default route | Network interfaces whose addresses the standby services share before the takeover, comma separated. See [Serving before the takeover](#serving-before-the-takeover). |
