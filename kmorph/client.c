@@ -8,6 +8,8 @@
 #include "kmorph/vsock.h"
 #include "client.h"
 
+#define STATUS_TIMEOUT_MS 2000
+
 int client_request(unsigned int cid, const char *request, unsigned int timeout_ms,
 		   char *reply, size_t len)
 {
@@ -41,4 +43,12 @@ int client_request(unsigned int cid, const char *request, unsigned int timeout_m
 out:
 	close(fd);
 	return ret;
+}
+
+int client_status(unsigned int cid, struct status_reply *reply)
+{
+	char line[128];
+	int ret = client_request(cid, "status\n", STATUS_TIMEOUT_MS, line, sizeof(line));
+
+	return ret ? ret : request_parse_status(line, reply);
 }

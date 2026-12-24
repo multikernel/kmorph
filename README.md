@@ -276,13 +276,17 @@ pool holding the successor's CPUs, its memory plus one memory granule of
 headroom for the kernel's own use, and its devices. If a pool exists, kmorph uses it and adds any configured
 PCI device the pool lacks. It then creates the instance, builds the image
 when it is missing or stale, loads the kernel and the image with the config
-appended to it, and boots the successor. The
+appended to it, and boots the successor. It succeeds once kmorphd in the
+successor answers and sees this kernel alive, and fails when that takes
+more than a minute, leaving the successor in place for a look at its
+console until `kmorph disarm`. The
 instance is named after the generation it starts: a host's successor is
 `generation-1`, and a kernel that is `generation-N` arms
 `generation-N+1`, so each kernel finds the successor it armed. The
 config is appended as a second cpio archive the kernel unpacks after the
 first, so the successor always boots with the config arm just read. With
-the image already built, the whole command takes about a second.
+the image already built, the command takes about as long as the successor
+takes to boot.
 
 **config** prints what the config sets KEY to, a list with spaces between
 its items, after checking the whole config. The image builders and units

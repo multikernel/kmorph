@@ -22,16 +22,6 @@
 #include "upgrade.h"
 #include "watch.h"
 
-#define STATUS_TIMEOUT_MS 2000
-
-static int ask_daemon(unsigned int cid, struct status_reply *reply)
-{
-	char line[128];
-	int ret = client_request(cid, "status\n", STATUS_TIMEOUT_MS, line, sizeof(line));
-
-	return ret ? ret : request_parse_status(line, reply);
-}
-
 static int status_run(const struct kmorph_config *cfg, const char *name, const struct mkfs *fs)
 {
 	struct status_reply reply;
@@ -53,7 +43,7 @@ static int status_run(const struct kmorph_config *cfg, const char *name, const s
 		drain_describe(&drain_default_env, stdout);
 	}
 
-	ret = ask_daemon(id, &reply);
+	ret = client_status(id, &reply);
 	if (ret) {
 		printf("kmorphd: unreachable (%s)\n", strerror(-ret));
 		return 1;

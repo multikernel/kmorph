@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "kmorph/cmdline.h"
@@ -30,6 +31,7 @@
 #include "kmorph/vmlinux.h"
 #include "kmorph/vsock.h"
 #include "arm.h"
+#include "client.h"
 #include "image.h"
 
 static int net_snapshot(const struct strlist *skip, char **text)
@@ -41,6 +43,21 @@ static int net_snapshot(const struct strlist *skip, char **text)
 		return ret;
 	*text = strdup(buf);
 	return *text ? ret : -ENOMEM;
+}
+
+static uint64_t now_ms(void)
+{
+	struct timespec ts;
+
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (uint64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void nap(unsigned int ms)
+{
+	struct timespec ts = { ms / 1000, (ms % 1000) * 1000000L };
+
+	nanosleep(&ts, NULL);
 }
 
 const struct arm_hooks arm_default_hooks = {
@@ -66,6 +83,9 @@ const struct arm_hooks arm_default_hooks = {
 	.pool_claim_path = POOL_CLAIM_PATH,
 	.net_snapshot = net_snapshot,
 	.mountinfo_path = MOUNTINFO_PATH,
+	.daemon_status = client_status,
+	.now_ms = now_ms,
+	.nap = nap,
 	.link = &link_default_env,
 };
 
@@ -945,6 +965,37 @@ static int collect_daxfs(const struct kmorph_config *cfg, const struct mkfs *fs,
 	return listed ? check_listed(&cfg->daxfs, dax) : 0;
 }
 
+#define READY_TIMEOUT_MS	60000
+#define READY_STEP_MS		200
+
+/*
+ * A running kernel is no successor yet: only kmorphd takes over, and only
+ * once it has seen this kernel alive does it accept a handover.
+ */
+static int wait_ready(const struct arm_hooks *h, uint32_t id)
+{
+	uint64_t deadline = h->now_ms() + READY_TIMEOUT_MS;
+	struct status_reply r;
+	int ret;
+
+	log_info("waiting for kmorphd in the successor");
+	for (;;) {
+		ret = h->daemon_status(id, &r);
+		if (!ret && !strcmp(r.state, "ARMED") && !strcmp(r.predecessor, "alive"))
+			return 0;
+		if (h->now_ms() >= deadline)
+			break;
+		h->nap(READY_STEP_MS);
+	}
+	if (ret)
+		log_err("no answer from kmorphd within %d s: %s", READY_TIMEOUT_MS / 1000,
+			strerror(-ret));
+	else
+		log_err("kmorphd does not see this kernel alive after %d s: %s predecessor=%s",
+			READY_TIMEOUT_MS / 1000, r.state, r.predecessor);
+	return -ETIMEDOUT;
+}
+
 int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs *fs,
 	    const struct arm_hooks *h)
 {
@@ -1027,6 +1078,8 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 		link_attach(name, &plan, h->link);
 
 	ret = load_and_exec(cfg, h, id, initrd_fd, earlycon, &dax);
+	if (!ret)
+		ret = wait_ready(h, id);
 	if (ret) {
 		log_err("successor left in place; run 'kmorph disarm' to remove it");
 		goto out;

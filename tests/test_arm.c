@@ -46,6 +46,26 @@ static int fake_check_transport(void)
 	return transport_error;
 }
 
+static struct {
+	uint64_t now;
+	uint64_t answers_at, alive_at;
+	unsigned int asked_id;
+} daemon_fake;
+
+static int fake_daemon_status(unsigned int cid, struct status_reply *r)
+{
+	daemon_fake.asked_id = cid;
+	if (daemon_fake.now < daemon_fake.answers_at)
+		return -ETIMEDOUT;
+	memset(r, 0, sizeof(*r));
+	strcpy(r->state, "ARMED");
+	strcpy(r->predecessor, daemon_fake.now < daemon_fake.alive_at ? "error" : "alive");
+	return 0;
+}
+
+static uint64_t fake_now_ms(void) { return daemon_fake.now; }
+static void fake_nap(unsigned int ms) { daemon_fake.now += ms; }
+
 static int fake_open_kernel(const char *path)
 {
 	(void)path;
@@ -101,6 +121,9 @@ static const struct arm_hooks hooks = {
 	.usb_root = usb_root,
 	.own_host_tree = own_host_tree,
 	.dt_cpus = dt_cpus,
+	.daemon_status = fake_daemon_status,
+	.now_ms = fake_now_ms,
+	.nap = fake_nap,
 };
 
 static void put(const char *rel, const void *data, size_t len)
@@ -1322,6 +1345,46 @@ static void arm_needs_kernel_cpus_and_memory(void)
 	config_free(&cfg);
 }
 
+static void arm_waits_until_the_successor_sees_this_kernel_alive(void)
+{
+	struct mkfs fs = { sysfs };
+
+	setup();
+	memset(&daemon_fake, 0, sizeof(daemon_fake));
+	daemon_fake.answers_at = 5000;
+	daemon_fake.alive_at = 7000;
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
+	CHECK_EQ(daemon_fake.asked_id, 5);
+	CHECK(daemon_fake.now >= 7000 && daemon_fake.now < 8000);
+	memset(&daemon_fake, 0, sizeof(daemon_fake));
+	config_free(&cfg);
+}
+
+static void arm_fails_when_kmorphd_never_answers(void)
+{
+	struct mkfs fs = { sysfs };
+
+	setup();
+	memset(&daemon_fake, 0, sizeof(daemon_fake));
+	daemon_fake.answers_at = UINT64_MAX;
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), -ETIMEDOUT);
+	CHECK_STREQ(calls.seq, "KLE");
+	memset(&daemon_fake, 0, sizeof(daemon_fake));
+	config_free(&cfg);
+}
+
+static void arm_fails_when_the_successor_never_sees_this_kernel(void)
+{
+	struct mkfs fs = { sysfs };
+
+	setup();
+	memset(&daemon_fake, 0, sizeof(daemon_fake));
+	daemon_fake.alive_at = UINT64_MAX;
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), -ETIMEDOUT);
+	memset(&daemon_fake, 0, sizeof(daemon_fake));
+	config_free(&cfg);
+}
+
 static void arm_refuses_a_host_without_the_vsock_transport(void)
 {
 	struct mkfs fs = { sysfs };
@@ -1529,6 +1592,9 @@ TEST_MAIN({
 	RUN(arm_refuses_a_missing_image_before_creating_the_instance);
 	RUN(device_names_resolve_to_pci_addresses);
 	RUN(arm_needs_kernel_cpus_and_memory);
+	RUN(arm_waits_until_the_successor_sees_this_kernel_alive);
+	RUN(arm_fails_when_kmorphd_never_answers);
+	RUN(arm_fails_when_the_successor_never_sees_this_kernel);
 	RUN(arm_refuses_a_host_without_the_vsock_transport);
 	RUN(memory_must_hold_three_times_the_image);
 	RUN(disarm_of_a_loaded_instance_skips_the_halt);
