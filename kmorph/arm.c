@@ -1013,6 +1013,10 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 		log_err("config needs kernel, cpus and memory to arm a successor");
 		return -EINVAL;
 	}
+	if (!mkfs_instance_id(fs, name, &id)) {
+		log_err("successor %s already exists; run 'kmorph disarm' first", name);
+		return -EEXIST;
+	}
 	/* A successor whose probes go unanswered takes this kernel for dead */
 	ret = h->check_transport();
 	if (ret) {

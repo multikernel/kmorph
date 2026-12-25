@@ -41,8 +41,36 @@ static void record(char c)
 
 static int transport_error;
 
+static void put(const char *rel, const void *data, size_t len);
+static void mkdir_rel(const char *rel);
+
+static void put_successor(void)
+{
+	mkdir_rel("instances/generation-1");
+	put("instances/generation-1/id", "5\n", 2);
+	put("instances/generation-1/status", "active\n", 7);
+}
+
+static void remove_successor(void)
+{
+	char path[600];
+
+	snprintf(path, sizeof(path), "%s/instances/generation-1/id", sysfs);
+	unlink(path);
+	snprintf(path, sizeof(path), "%s/instances/generation-1/status", sysfs);
+	unlink(path);
+	snprintf(path, sizeof(path), "%s/instances/generation-1", sysfs);
+	rmdir(path);
+}
+
+/*
+ * No kernel is there to create the instance when arm writes its overlay, so
+ * it appears here, the first hook past the check for an existing one.
+ */
 static int fake_check_transport(void)
 {
+	if (!transport_error)
+		put_successor();
 	return transport_error;
 }
 
@@ -260,9 +288,7 @@ static void setup(void)
 	mkdir_rel("overlays/tx_7");
 	put("overlays/tx_7/status", "applied\n", 8);
 	mkdir_rel("instances");
-	mkdir_rel("instances/generation-1");
-	put("instances/generation-1/id", "5\n", 2);
-	put("instances/generation-1/status", "active\n", 7);
+	remove_successor();
 	put_root_tree(8ULL << 30);
 	{
 		const uint8_t apics[] = { 64, 0, 16, 32, 48 };
@@ -771,6 +797,7 @@ static void arm_without_acpi_reads_the_firmware_tree_cpus(void)
 	CHECK(arm_run(&cfg, "generation-1", &fs, &hooks) < 0);
 	put_dt_cpu("cpu@1", "cpu", NULL, 0);
 	put("dtcpus/cpu@1/reg", r100, sizeof(r100));
+	remove_successor();
 	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
 	dtbo = read_blob("overlays/new", &size);
 	ht = chosen_host_tree(dtbo);
@@ -985,6 +1012,7 @@ static void a_successor_without_the_tty_hands_on_its_own_earlycon(void)
 	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), -ENOENT);
 	CHECK_STREQ(calls.seq, "");
 	CHECK_EQ(file_write(own_cmdline, own, sizeof(own) - 1), 0);
+	remove_successor();
 	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
 	CHECK_STREQ(calls.cmdline, "root=/dev/vda rd.retry=2147483647 rd.timeout=0 "
 		    "rootdelay=2147483647 earlycon=pl011,mmio32,0x9000000,115200 keep_bootcon");
@@ -1006,6 +1034,7 @@ static void a_successor_with_an_empty_tty_slot_hands_on_its_own_earlycon(void)
 	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
 	CHECK_STREQ(calls.cmdline, "earlycon=uart8250,io,0x3f8,115200 keep_bootcon");
 	remove_own_host_tree();
+	remove_successor();
 	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), -ENODEV);
 	unlink(own_cmdline);
 	config_free(&cfg);
@@ -1325,6 +1354,7 @@ static void device_names_resolve_to_pci_addresses(void)
 	free(dtbo);
 
 	config_free(&cfg);
+	remove_successor();
 	memset(&calls, 0, sizeof(calls));
 	config_parse("cpus = 1\nmemory = 1GB\nkernel = /boot/vmlinuz\ndevices = nosuch0\n",
 		     &cfg, err, sizeof(err));
@@ -1401,11 +1431,28 @@ static void arm_refuses_a_host_without_the_vsock_transport(void)
 	config_free(&cfg);
 }
 
+static void arm_leaves_an_existing_successor_alone(void)
+{
+	struct mkfs fs = { sysfs };
+	void *overlay;
+	size_t len;
+
+	setup();
+	put_successor();
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), -EEXIST);
+	CHECK_STREQ(calls.seq, "");
+	overlay = read_blob("overlays/new", &len);
+	CHECK_EQ(len, 0);
+	free(overlay);
+	config_free(&cfg);
+}
+
 static void disarm_of_a_loaded_instance_skips_the_halt(void)
 {
 	struct mkfs fs = { sysfs };
 
 	setup();
+	put_successor();
 	put("instances/generation-1/status", "loaded\n", 7);
 	CHECK_EQ(disarm_run("generation-1", &fs, &hooks), 0);
 	CHECK_STREQ(calls.seq, "U");
@@ -1417,6 +1464,7 @@ static void disarm_of_a_bare_instance_only_removes_it(void)
 	struct mkfs fs = { sysfs };
 
 	setup();
+	put_successor();
 	put("instances/generation-1/status", "ready\n", 6);
 	CHECK_EQ(disarm_run("generation-1", &fs, &hooks), 0);
 	CHECK_STREQ(calls.seq, "");
@@ -1431,6 +1479,7 @@ static void disarm_halts_then_removes_the_instance(void)
 	int frag, ov, op;
 
 	setup();
+	put_successor();
 	CHECK_EQ(disarm_run("generation-1", &fs, &hooks), 0);
 	CHECK_STREQ(calls.seq, "HU");
 	CHECK_EQ(calls.halt_id, 5);
@@ -1597,6 +1646,7 @@ TEST_MAIN({
 	RUN(arm_fails_when_the_successor_never_sees_this_kernel);
 	RUN(arm_refuses_a_host_without_the_vsock_transport);
 	RUN(memory_must_hold_three_times_the_image);
+	RUN(arm_leaves_an_existing_successor_alone);
 	RUN(disarm_of_a_loaded_instance_skips_the_halt);
 	RUN(disarm_of_a_bare_instance_only_removes_it);
 	RUN(disarm_halts_then_removes_the_instance);

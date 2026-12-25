@@ -279,7 +279,8 @@ when it is missing or stale, loads the kernel and the image with the config
 appended to it, and boots the successor. It succeeds once kmorphd in the
 successor answers and sees this kernel alive, and fails when that takes
 more than a minute, leaving the successor in place for a look at its
-console until `kmorph disarm`. The
+console until `kmorph disarm`. While a successor exists, arm fails and
+leaves it untouched, and so does starting `kmorph.service`. The
 instance is named after the generation it starts: a host's successor is
 `generation-1`, and a kernel that is `generation-N` arms
 `generation-N+1`, so each kernel finds the successor it armed. The
