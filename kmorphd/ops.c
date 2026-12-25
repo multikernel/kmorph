@@ -467,8 +467,6 @@ int ops_adopt(struct ops *o)
 	if (!o->devices_tried) {
 		o->devices_tried = true;
 		ops_adopt_devices(o);
-		if (o->env.standby_link)
-			standby_link_down(o->env.link_env, o->env.standby_link, o->env.network);
 		/* The machine answers on its addresses again before its memory is even adopted. */
 		if (o->env.network && o->env.net_env)
 			restore_network(o);
