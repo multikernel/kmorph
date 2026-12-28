@@ -615,8 +615,8 @@ upgrade writes no dump.
    handover request takes the place of the silence.
 2. **Fence.** The successor kernel stops every CPU it does not own and
    confirms each one stopped. A CPU that never stops fails the fence, which
-   is retried on the next probe up to `fence_retries` times; the takeover
-   never proceeds with a CPU possibly still running the dead kernel.
+   is retried up to `fence_retries` times; the takeover never proceeds with
+   a CPU possibly still running the dead kernel.
 3. **Devices.** Every PCI function the predecessor described in the host
    tree at arm time that the successor does not already own, bridges aside,
    is adopted in a transaction of its own, so one that cannot be taken
@@ -785,9 +785,10 @@ ARMED ── timeout ──▶ SUSPECT ── ECONNRESET ──▶ ARMED
                      FENCED ── adopt, dump, reap ──▶ TAKEN_OVER
 ```
 
-Every transition is logged and written to `/run/kmorph/state`. A failed
-adoption is retried on the next probe event; the fence is idempotent and
-retried a bounded number of times.
+Every transition is logged and written to `/run/kmorph/state`. Retries come
+at the pace of the probes, `probe_interval` apart. The fence is idempotent and
+retried a bounded number of times; a failed adoption is retried without end,
+at growing intervals.
 
 ## Limitations
 

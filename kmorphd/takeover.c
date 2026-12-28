@@ -2,6 +2,8 @@
 
 #include "takeover.h"
 
+#define RETRY_DELAY_MAX 64
+
 void takeover_init(struct takeover *t, const struct takeover_ops *ops, void *ctx,
 		   unsigned int probe_timeouts, unsigned int fence_retries)
 {
@@ -24,11 +26,26 @@ static int step(struct takeover *t, int (*op)(void *))
 	return t->last_error;
 }
 
-/* Once fenced, a failed adoption is retried on a later event. */
+/*
+ * Nothing undoes the fence, so a failed adoption is retried without end,
+ * but ever less often: each attempt logs its failure.
+ */
+static void schedule_retry(struct takeover *t)
+{
+	t->retry_delay = t->retry_delay ? t->retry_delay * 2 : 1;
+	if (t->retry_delay > RETRY_DELAY_MAX)
+		t->retry_delay = RETRY_DELAY_MAX;
+	t->retry_in = t->retry_delay;
+}
+
 static void continue_takeover(struct takeover *t)
 {
-	if (step(t, t->ops->adopt))
+	if (step(t, t->ops->adopt)) {
+		schedule_retry(t);
+		/* Entered again so that the error is reported */
+		set_state(t, TK_FENCED);
 		return;
+	}
 	/* A failed dump leaves the memory unclaimed rather than destroying it. */
 	if (!step(t, t->ops->preserve))
 		step(t, t->ops->reap);
@@ -65,6 +82,8 @@ static void handle_watching(struct takeover *t, enum takeover_event ev)
 		if (t->state == TK_ARMED)
 			begin_takeover(t);
 		break;
+	case TK_EV_RETRY:
+		break;
 	}
 }
 
@@ -78,15 +97,16 @@ void takeover_handle(struct takeover *t, enum takeover_event ev)
 	case TK_FENCE_FAILED:
 		/*
 		 * NMIs are idempotent, so a fence may be retried; a bounded number
-		 * of times. A host that still answers is no reason to stop: a
+		 * of times. Whether the host still answers does not matter: a
 		 * failed fence has taken most of its CPUs, and the one left is
 		 * what answers.
 		 */
-		if (t->fence_attempts <= t->fence_retries)
+		if (ev == TK_EV_RETRY && t->fence_attempts <= t->fence_retries)
 			begin_takeover(t);
 		break;
 	case TK_FENCED:
-		continue_takeover(t);
+		if (ev == TK_EV_RETRY && !--t->retry_in)
+			continue_takeover(t);
 		break;
 	case TK_FENCING:
 	case TK_TAKEN_OVER:
