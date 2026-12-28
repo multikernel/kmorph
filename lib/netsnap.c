@@ -515,13 +515,15 @@ static time_t wall_clock(void)
 
 const struct netsnap_env netsnap_default_env = { find_netdev, default_talk, wall_clock, NULL };
 
-/* Renaming and setting the MAC need the link down, as it still is right after the driver binds. */
+/*
+ * Renaming and setting the MAC need the link down, as it still is right after
+ * the driver binds. Their failure, left in identity, does not keep it down.
+ */
 static int restore_link(const struct netsnap_env *env, const struct netsnap_link *l,
-			int ifindex, const char *cur)
+			int ifindex, const char *cur, int *identity)
 {
 	struct ifinfomsg ifi = { .ifi_family = AF_UNSPEC, .ifi_index = ifindex };
 	struct rtnl_req r;
-	int ret;
 
 	rtnl_req_init(&r, RTM_NEWLINK, 0, &ifi, sizeof(ifi));
 	rtnl_req_attr(&r, IFLA_ADDRESS, l->mac, sizeof(l->mac));
@@ -529,9 +531,10 @@ static int restore_link(const struct netsnap_env *env, const struct netsnap_link
 		rtnl_req_attr(&r, IFLA_MTU, &l->mtu, sizeof(l->mtu));
 	if (strcmp(cur, l->name))
 		rtnl_req_attr(&r, IFLA_IFNAME, l->name, strlen(l->name) + 1);
-	ret = env->talk(env->ctx, &r);
-	if (ret)
-		log_warn("network: cannot restore %s as %s: %s", cur, l->name, strerror(-ret));
+	*identity = env->talk(env->ctx, &r);
+	if (*identity)
+		log_warn("network: cannot restore %s as %s: %s", cur, l->name,
+			 strerror(-*identity));
 
 	ifi.ifi_flags = IFF_UP;
 	ifi.ifi_change = IFF_UP;
@@ -603,11 +606,11 @@ static int restore_route(const struct netsnap_env *env, const struct netsnap_rou
 	return env->talk(env->ctx, &r);
 }
 
-static void restore_routes(const struct netsnap_env *env, const struct netsnap_link *l,
-			   int ifindex)
+static int restore_routes(const struct netsnap_env *env, const struct netsnap_link *l,
+			  int ifindex)
 {
+	int pass, first = 0;
 	size_t i;
-	int pass;
 
 	/* A gateway is reachable only once the routes to its subnet are in. */
 	for (pass = 0; pass < 2; pass++) {
@@ -618,40 +621,50 @@ static void restore_routes(const struct netsnap_env *env, const struct netsnap_l
 			if (rt->has_gw != (pass == 1))
 				continue;
 			ret = restore_route(env, rt, ifindex);
-			if (ret)
-				log_warn("network: %s: route %zu not restored: %s", l->name, i,
-					 strerror(-ret));
+			if (!ret)
+				continue;
+			log_warn("network: %s: route %zu not restored: %s", l->name, i,
+				 strerror(-ret));
+			if (!first)
+				first = ret;
 		}
 	}
+	return first;
 }
 
-void netsnap_apply_addrs(const struct netsnap_env *env, const struct netsnap_link *l,
-			 int ifindex)
+int netsnap_apply_addrs(const struct netsnap_env *env, const struct netsnap_link *l,
+			int ifindex)
 {
+	int ret, first = 0;
 	size_t j;
-	int ret;
 
 	for (j = 0; j < l->naddrs; j++) {
 		ret = restore_addr(env, &l->addrs[j], ifindex);
-		if (ret == -ETIME)
+		if (ret == -ETIME) {
 			log_info("network: %s: the lease of address %zu ran out", l->name, j);
-		else if (ret)
+		} else if (ret) {
 			log_warn("network: %s: address %zu not restored: %s", l->name, j,
 				 strerror(-ret));
+			if (!first)
+				first = ret;
+		}
 	}
-	restore_routes(env, l, ifindex);
+	ret = restore_routes(env, l, ifindex);
+	return first ? first : ret;
 }
 
-int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *restored)
+int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *restored,
+		  int *error)
 {
 	char done[768] = "";
 	size_t i, len = 0;
-	int up = 0;
+	int up = 0, first = 0;
 
 	for (i = 0; i < s->count; i++) {
 		const struct netsnap_link *l = &s->links[i];
+		bool carried = l->naddrs || l->nroutes;
 		char cur[IFNAMSIZ];
-		int ifindex, ret;
+		int ifindex, identity, ret;
 
 		if (restored)
 			restored[i] = false;
@@ -659,19 +672,25 @@ int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *
 		 * The rest of the takeover waits behind this, and a link that carried
 		 * nothing is not worth it: a USB adapter takes seconds to come back.
 		 */
-		ret = env->find(l->pci, l->naddrs || l->nroutes ? FIND_TIMEOUT_MS : 0, cur,
+		ret = env->find(l->pci, carried ? FIND_TIMEOUT_MS : 0, cur,
 				sizeof(cur), &ifindex);
 		if (ret) {
 			log_warn("network: no interface on %s for %s: %s", l->pci, l->name,
 				 strerror(-ret));
+			if (carried && !first)
+				first = ret;
 			continue;
 		}
-		ret = restore_link(env, l, ifindex, cur);
+		ret = restore_link(env, l, ifindex, cur, &identity);
 		if (ret) {
 			log_warn("network: cannot bring %s up: %s", l->name, strerror(-ret));
+			if (carried && !first)
+				first = ret;
 			continue;
 		}
-		netsnap_apply_addrs(env, l, ifindex);
+		ret = netsnap_apply_addrs(env, l, ifindex);
+		if (carried && !first)
+			first = identity ? identity : ret;
 		if (len < sizeof(done))
 			len += snprintf(done + len, sizeof(done) - len, "%s%s on %s (%zu addresses, %zu routes)",
 					up ? ", " : "", l->name, l->pci, l->naddrs, l->nroutes);
@@ -681,5 +700,7 @@ int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *
 	}
 	if (up)
 		log_info("network: restored %s", done);
+	if (error)
+		*error = first;
 	return up;
 }

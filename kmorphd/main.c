@@ -81,7 +81,7 @@ static void fill_status(const struct daemon *d, struct status_reply *r)
 	snprintf(r->predecessor, sizeof(r->predecessor), "%s",
 		 d->handed_over ? "handed-over" : probe_result_name(d->last_result));
 	r->last_probe_ms = d->last_probe_ms ? now_ms() - d->last_probe_ms : 0;
-	r->last_error = d->tk.last_error;
+	r->last_error = takeover_error(&d->tk);
 }
 
 static void write_state_file(const struct daemon *d)

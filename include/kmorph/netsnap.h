@@ -87,12 +87,14 @@ extern const struct netsnap_env netsnap_default_env;
  * Puts each link's name, MAC, MTU, addresses and routes back, with what
  * is left of each address's lifetimes, marking
  * in restored (one per link, may be NULL) those that came up; returns
- * how many did.
+ * how many did. error (may be NULL) gets the first failure on a link that
+ * carried an address or a route, or 0.
  */
-int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *restored);
+int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *restored,
+		  int *error);
 
-/* Puts a link's addresses and routes on the interface ifindex. */
-void netsnap_apply_addrs(const struct netsnap_env *env, const struct netsnap_link *l,
-			 int ifindex);
+/* Puts a link's addresses and routes on the interface ifindex; the first failure, or 0. */
+int netsnap_apply_addrs(const struct netsnap_env *env, const struct netsnap_link *l,
+			int ifindex);
 
 #endif

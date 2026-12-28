@@ -31,6 +31,7 @@ struct takeover;
 
 struct takeover_ops {
 	int (*fence)(void *ctx);
+	int (*devices)(void *ctx);	/* tried once; a failure is reported, not retried */
 	int (*adopt)(void *ctx);
 	int (*preserve)(void *ctx);
 	int (*reap)(void *ctx);
@@ -48,11 +49,14 @@ struct takeover {
 	unsigned int retry_delay;	/* retry events between two adoptions */
 	unsigned int retry_in;
 	int last_error;
+	int device_error;	/* outlives the steps that succeed after it */
 };
 
 void takeover_init(struct takeover *t, const struct takeover_ops *ops, void *ctx,
 		   unsigned int probe_timeouts, unsigned int fence_retries);
 void takeover_handle(struct takeover *t, enum takeover_event ev);
+/* What the last step failed with, else what the devices did; 0 when neither. */
+int takeover_error(const struct takeover *t);
 const char *takeover_state_name(enum takeover_state s);
 
 #endif

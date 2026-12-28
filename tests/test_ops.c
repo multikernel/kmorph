@@ -1,4 +1,5 @@
 #include <elf.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -492,27 +493,47 @@ static void a_device_that_fails_does_not_stop_the_others(void)
 	put_rel(sysfs, "overlays/tx_1/status", "applied\n", 8);
 }
 
-static void adopt_takes_devices_once_before_cpus_and_memory(void)
+/* The NIC lookup runs after the device overlays; what follows them is made to succeed. */
+static int find_no_nic(const char *id, unsigned int wait_ms, char *name, size_t len, int *ifindex)
 {
+	(void)id; (void)wait_ms; (void)name; (void)len; (void)ifindex;
+	put_rel(sysfs, "overlays/tx_1/status", "applied\n", 8);
+	return -ENODEV;
+}
+
+static void ignore_state(struct takeover *t, enum takeover_state s) { (void)t; (void)s; }
+
+static void take_over_without_a_nic(const char *device_status, int error)
+{
+	static struct netsnap snap;
+	const struct netsnap_env no_nic = { .find = find_no_nic };
+	struct takeover_ops tk_ops = ops_takeover_base;
+	struct takeover t;
 	struct ops o;
-	void *dtbo;
-	size_t len;
-	int frag, ov;
 
+	snap.count = 1;
+	strcpy(snap.links[0].pci, "0000:05:00.0");
+	strcpy(snap.links[0].name, "eth0");
+	snap.links[0].naddrs = 1;
+	tk_ops.on_state = ignore_state;
 	setup_env(NULL);
+	env.network = &snap;
+	env.net_env = &no_nic;
+	put_rel(sysfs, "overlays/tx_1/status", device_status, strlen(device_status));
 	CHECK_EQ(ops_init(&o, &env), 0);
-	CHECK_EQ(ops_adopt(&o), 0);
-	CHECK_EQ(o.devices_adopted, 2);
-	dtbo = read_blob("overlays/new", &len);
-	frag = fdt_path_offset(dtbo, "/fragment@0");
-	ov = fdt_subnode_offset(dtbo, frag, "__overlay__");
-	CHECK(fdt_subnode_offset(dtbo, ov, "cpu-add") >= 0);
-	CHECK(fdt_subnode_offset(dtbo, ov, "device-add") < 0);
-	free(dtbo);
-
-	CHECK_EQ(ops_adopt(&o), 0);
-	CHECK_EQ(o.devices_adopted, 2);
+	takeover_init(&t, &tk_ops, &o, 1, 0);
+	takeover_handle(&t, TK_EV_PROBE_SILENT);
+	CHECK_EQ(t.state, TK_TAKEN_OVER);
+	CHECK_EQ(takeover_error(&t), error);
 	ops_free(&o);
+	env.network = NULL;
+	env.net_env = NULL;
+}
+
+static void a_takeover_reports_the_devices_it_did_without(void)
+{
+	take_over_without_a_nic("failed\n", -EIO);
+	take_over_without_a_nic("applied\n", -ENODEV);
 }
 
 static char *read_text(const char *base, const char *rel)
@@ -725,7 +746,7 @@ static void no_driver_is_probed_behind_an_iommu_left_to_the_host(void)
 	mkdir_rel(pci, "devices/0000:04:00.0");
 	put_live_function("0000:05:00.0");
 
-	CHECK_EQ(ops_adopt_devices(&o), 0);
+	CHECK(ops_adopt_devices(&o) < 0);
 	CHECK_EQ(o.devices_adopted, 2);
 	check_last_device_add("0000:05:00.0");
 	text = read_text(pci, "drivers_probe");
@@ -769,7 +790,7 @@ TEST_MAIN({
 	RUN(failed_dump_keeps_the_memory_unclaimed);
 	RUN(adopt_devices_takes_every_function_it_lacks_but_bridges);
 	RUN(a_device_that_fails_does_not_stop_the_others);
-	RUN(adopt_takes_devices_once_before_cpus_and_memory);
+	RUN(a_takeover_reports_the_devices_it_did_without);
 	RUN(reset_devices_resets_each_before_its_driver_probes);
 	RUN(adopt_leaves_out_cpus_named_faulty);
 	RUN(without_reset_drivers_bind_as_devices_join);

@@ -61,6 +61,7 @@ static void begin_takeover(struct takeover *t)
 		return;
 	}
 	set_state(t, TK_FENCED);
+	t->device_error = t->ops->devices(t->ctx);
 	continue_takeover(t);
 }
 
@@ -112,6 +113,11 @@ void takeover_handle(struct takeover *t, enum takeover_event ev)
 	case TK_TAKEN_OVER:
 		break;
 	}
+}
+
+int takeover_error(const struct takeover *t)
+{
+	return t->last_error ? t->last_error : t->device_error;
 }
 
 const char *takeover_state_name(enum takeover_state s)
