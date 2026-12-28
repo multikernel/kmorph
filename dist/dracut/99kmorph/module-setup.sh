@@ -28,5 +28,7 @@ install() {
 	[ -f "$conf" ] && inst_simple "$conf" /etc/kmorph/kmorph.conf
 	mkdir -p "$initdir$systemdsystemunitdir/initrd.target.wants"
 	inst_simple "$moddir/$unit" "$systemdsystemunitdir/$unit"
+	# Sorts after timeout.conf, which dracut writes for the root device
+	inst_simple "$moddir/device-after-takeover.conf" "$systemdsystemunitdir/dev-.device.d/zz-kmorph.conf"
 	ln_r "$systemdsystemunitdir/$unit" "$systemdsystemunitdir/initrd.target.wants/$unit"
 }
