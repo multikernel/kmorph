@@ -335,10 +335,16 @@ TAKEN_OVER predecessor=silent last_probe=181ms error=0
 
 The first word is the state, `predecessor` is the last probe result
 (`alive`, `silent` or `handed-over`), `last_probe` the time since it,
-`error` the errno of the last failed step or 0. The states are ARMED,
+`error` the errno the last step failed with, else the first failure to take
+a device or restore a NIC's identity, else 0. The states are ARMED,
 SUSPECT (one or more timeouts), FENCING, FENCE_FAILED, FENCED and
 TAKEN_OVER. Once the takeover is done, kmorphd also creates
 `/run/kmorph/taken-over`, for whatever runs next to wait for.
+
+TAKEN_OVER means that the predecessor is fenced and its CPUs and memory are
+adopted. A device that could not be taken does not hold it up, and shows in
+`error`. The root file system is mounted only afterwards, so the state says
+nothing about it.
 
 ## Standby services
 
@@ -782,13 +788,13 @@ ARMED ── timeout ──▶ SUSPECT ── ECONNRESET ──▶ ARMED
   └────────────────▶ FENCING ── lost CPU ──▶ FENCE_FAILED ──(retry)──▶ FENCING
                         │
                         ▼
-                     FENCED ── adopt, dump, reap ──▶ TAKEN_OVER
+                     FENCED ── devices, adopt, dump, reap ──▶ TAKEN_OVER
 ```
 
 Every transition is logged and written to `/run/kmorph/state`. Retries come
 at the pace of the probes, `probe_interval` apart. The fence is idempotent and
 retried a bounded number of times; a failed adoption is retried without end,
-at growing intervals.
+at growing intervals. Devices are tried once.
 
 ## Limitations
 

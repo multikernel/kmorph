@@ -129,7 +129,7 @@ static void each_link_is_named_raised_addressed_and_routed(void)
 	trace[0] = '\0';
 	missing_pci = 0;
 	clock_now = 1000000000;
-	CHECK_EQ(netsnap_apply(&env, &s, NULL), 2);
+	CHECK_EQ(netsnap_apply(&env, &s, NULL, NULL), 2);
 	CHECK_STREQ(trace,
 		    "link 7 name enp1s0;link 7 up;"
 		    "addr 192.168.122.59/24 nodad 3600/1800;addr fd00::59/64 nodad -1/-1;"
@@ -145,10 +145,54 @@ static void a_nic_that_never_appears_is_skipped(void)
 	CHECK_EQ(netsnap_parse(snapshot, &s), 0);
 	trace[0] = '\0';
 	missing_pci = 1;
-	CHECK_EQ(netsnap_apply(&env, &s, restored), 1);
+	CHECK_EQ(netsnap_apply(&env, &s, restored, NULL), 1);
 	CHECK(!strstr(trace, "enp2s0"));
 	CHECK(restored[0]);
 	CHECK(!restored[1]);
+}
+
+static int no_nic(const char *pci, unsigned int wait_ms, char *name, size_t len, int *ifindex)
+{
+	(void)pci; (void)wait_ms; (void)name; (void)len; (void)ifindex;
+	return -ENODEV;
+}
+
+static int refuse_mac(void *ctx, struct rtnl_req *r)
+{
+	const struct ifinfomsg *ifi = rtnl_body(&r->hdr);
+
+	return r->hdr.nlmsg_type == RTM_NEWLINK && !ifi->ifi_change ? -EBUSY : fake_talk(ctx, r);
+}
+
+static int refuse_addrs(void *ctx, struct rtnl_req *r)
+{
+	return r->hdr.nlmsg_type == RTM_NEWADDR ? -EPERM : fake_talk(ctx, r);
+}
+
+static void only_a_link_that_carried_something_is_an_error_when_lost(void)
+{
+	static struct netsnap s;
+	struct netsnap_env bad = env;
+	int error = 1;
+
+	CHECK_EQ(netsnap_parse(snapshot, &s), 0);
+	missing_pci = 1;
+	CHECK_EQ(netsnap_apply(&env, &s, NULL, &error), 1);
+	CHECK_EQ(error, 0);
+	missing_pci = 0;
+
+	bad.find = no_nic;
+	CHECK_EQ(netsnap_apply(&bad, &s, NULL, &error), 0);
+	CHECK_EQ(error, -ENODEV);
+
+	bad = env;
+	bad.talk = refuse_addrs;
+	CHECK_EQ(netsnap_apply(&bad, &s, NULL, &error), 2);
+	CHECK_EQ(error, -EPERM);
+
+	bad.talk = refuse_mac;
+	CHECK_EQ(netsnap_apply(&bad, &s, NULL, &error), 2);
+	CHECK_EQ(error, -EBUSY);
 }
 
 static void only_a_link_that_carried_something_is_waited_for(void)
@@ -158,7 +202,7 @@ static void only_a_link_that_carried_something_is_waited_for(void)
 	CHECK_EQ(netsnap_parse(snapshot, &s), 0);
 	missing_pci = 0;
 	finds = 0;
-	netsnap_apply(&env, &s, NULL);
+	netsnap_apply(&env, &s, NULL, NULL);
 	CHECK_EQ(finds, 2);
 	CHECK(find_waits[0] > 0);
 	CHECK_EQ(find_waits[1], 0);
@@ -172,11 +216,11 @@ static void a_lease_keeps_only_what_is_left_of_it(void)
 	trace[0] = '\0';
 	missing_pci = 0;
 	clock_now = 1000002000;
-	netsnap_apply(&env, &s, NULL);
+	netsnap_apply(&env, &s, NULL, NULL);
 	CHECK(strstr(trace, "addr 192.168.122.59/24 nodad 1600/0;"));
 	clock_now = 1000003600;
 	trace[0] = '\0';
-	netsnap_apply(&env, &s, NULL);
+	netsnap_apply(&env, &s, NULL, NULL);
 	CHECK(!strstr(trace, "192.168.122.59"));
 	CHECK(strstr(trace, "addr fd00::59/64"));
 }
@@ -186,6 +230,7 @@ TEST_MAIN({
 	RUN(malformed_lines_are_refused);
 	RUN(each_link_is_named_raised_addressed_and_routed);
 	RUN(a_nic_that_never_appears_is_skipped);
+	RUN(only_a_link_that_carried_something_is_an_error_when_lost);
 	RUN(only_a_link_that_carried_something_is_waited_for);
 	RUN(a_lease_keeps_only_what_is_left_of_it);
 })

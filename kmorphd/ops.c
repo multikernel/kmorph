@@ -407,8 +407,8 @@ int ops_adopt_devices(struct ops *o)
 	}
 	if (!hold) {
 		log_info("adopted %zu devices", o->devices_adopted);
-		if (iommus)
-			claim_iommus(o, false);
+		if (iommus && !claim_iommus(o, false) && !first)
+			first = -EIO;
 		goto out;
 	}
 
@@ -416,15 +416,23 @@ int ops_adopt_devices(struct ops *o)
 	if (iommus && !claim_iommus(o, !first && !counts[DEVICE_LIVE])) {
 		log_err("%zu adopted devices left without a driver on %s",
 			o->devices_adopted, o->env.pci_bus);
+		if (!first)
+			first = -EIO;
 		goto out;
 	}
 	ret = pci_set_autoprobe(o->env.pci_bus, true);
-	if (ret)
+	if (ret) {
 		log_err("drivers left held off on %s: %s", o->env.pci_bus, strerror(-ret));
+		if (!first)
+			first = ret;
+	}
 	for (i = 0; i < o->devices_adopted; i++) {
 		ret = pci_probe_driver(o->env.pci_bus, adopted[i]);
-		if (ret)
+		if (ret) {
 			log_warn("no driver probed for %s: %s", adopted[i], strerror(-ret));
+			if (!first)
+				first = ret;
+		}
 	}
 	log_info("adopted %zu devices: %zu reset, %zu quiesced", o->devices_adopted,
 		 counts[DEVICE_RESET], counts[DEVICE_QUIESCED]);
@@ -433,15 +441,16 @@ out:
 	return first;
 }
 
-static void restore_network(struct ops *o)
+static int restore_network(struct ops *o)
 {
 	const struct netsnap *s = o->env.network;
 	bool restored[NETSNAP_MAX_LINKS];
 	char list[NETSNAP_MAX_LINKS * 17] = "";
+	int error;
 	size_t i;
 
-	if (netsnap_apply(o->env.net_env, s, restored) <= 0 || !o->env.net_restored_path)
-		return;
+	if (netsnap_apply(o->env.net_env, s, restored, &error) <= 0 || !o->env.net_restored_path)
+		return error;
 	for (i = 0; i < s->count; i++) {
 		if (!restored[i])
 			continue;
@@ -451,28 +460,32 @@ static void restore_network(struct ops *o)
 	if (file_write(o->env.net_restored_path, list, strlen(list)))
 		log_warn("network: cannot record the restored interfaces in %s",
 			 o->env.net_restored_path);
+	return error;
 }
 
 /*
- * Devices come first, so that whatever DMA the predecessor left running
- * is stopped before its memory is hot-added. With a dump configured the
- * memory stays unclaimed until it is copied.
+ * Before the memory, so that whatever DMA the predecessor left running is
+ * stopped by the time it is hot-added, and the machine answers on its
+ * addresses again as early as it can.
  */
+int ops_devices(struct ops *o)
+{
+	int ret = ops_adopt_devices(o), net = 0;
+
+	if (o->env.network && o->env.net_env)
+		net = restore_network(o);
+	if (o->env.standby_link)
+		standby_link_all_ports(o->env.link_env, o->env.standby_link);
+	return ret ? ret : net;
+}
+
+/* With a dump configured the memory stays unclaimed until it is copied. */
 int ops_adopt(struct ops *o)
 {
 	struct rangeset none = RANGESET_INIT;
 	const struct rangeset *now = &o->adoptable;
 	int ret;
 
-	if (!o->devices_tried) {
-		o->devices_tried = true;
-		ops_adopt_devices(o);
-		/* The machine answers on its addresses again before its memory is even adopted. */
-		if (o->env.network && o->env.net_env)
-			restore_network(o);
-		if (o->env.standby_link)
-			standby_link_all_ports(o->env.link_env, o->env.standby_link);
-	}
 	ret = plan_adoption(o);
 	if (ret)
 		return ret;
@@ -520,12 +533,14 @@ int ops_reap(struct ops *o)
 }
 
 static int tk_fence(void *ctx) { return ops_fence(ctx); }
+static int tk_devices(void *ctx) { return ops_devices(ctx); }
 static int tk_adopt(void *ctx) { return ops_adopt(ctx); }
 static int tk_preserve(void *ctx) { return ops_preserve(ctx); }
 static int tk_reap(void *ctx) { return ops_reap(ctx); }
 
 const struct takeover_ops ops_takeover_base = {
 	.fence = tk_fence,
+	.devices = tk_devices,
 	.adopt = tk_adopt,
 	.preserve = tk_preserve,
 	.reap = tk_reap,

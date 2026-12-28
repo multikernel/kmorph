@@ -52,7 +52,6 @@ struct ops {
 	struct rangeset daxfs;		/* regions of the DAXFS to mount again, never adopted */
 	const char **foreign;		/* PCI ids of the predecessor's devices */
 	size_t foreign_count;
-	bool devices_tried;
 	size_t devices_adopted;
 };
 
@@ -61,6 +60,8 @@ void ops_free(struct ops *o);
 
 int ops_fence(struct ops *o);
 int ops_adopt_devices(struct ops *o);
+/* Adopts the devices and puts the network identity back; the first failure of either. */
+int ops_devices(struct ops *o);
 int ops_adopt(struct ops *o);
 int ops_preserve(struct ops *o);
 int ops_reap(struct ops *o);
