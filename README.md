@@ -158,6 +158,11 @@ services back as at any boot: the machine continues as itself, its user
 space restarted on a kernel already running. That init starts
 `kmorph.service` too, which arms the next successor.
 
+A root device that has not appeared 90 seconds after the takeover ends in the
+initramfs's emergency shell. `rd.timeout` (dracut) or `rootdelay`
+(initramfs-tools, at least 30) in `cmdline` sets another number of seconds; both
+count from the takeover.
+
 With `standby` set, the image is a standby root instead, which starts the
 named services while the successor is armed; see
 [Standby services](#standby-services).
@@ -229,7 +234,7 @@ else has a default. `kmorph.conf.example` lists every key.
 | `memory` | | Memory for the successor, e.g. `128MB`, `4GB`. |
 | `kernel` | | Kernel image: an ELF vmlinux, or a bzImage from which the vmlinux is extracted; an Image on arm64. |
 | `initrd` | | An image of the operator's own, loaded as it is in place of the one kmorph builds. See [The successor image](#the-successor-image). |
-| `cmdline` | | Parameters for the successor on top of what it inherits of this kernel's command line: the root file system and init (`root`, `rootfstype`, `rootflags`, `ro`, `rw`, `init`, `rd.*`, `ip`, `nfsroot`), what user space reads there (`systemd.*`, `net.ifnames`, `biosdevname`), the security policy (`selinux`, `enforcing`, `apparmor`, `security`, `lsm`, `audit`) and how the IOMMUs run (`intel_iommu`, `intremap`, `iommu`, `iommu.*`). The rest describes this kernel's machine, resources and boot, which the successor's own tree describes anew; a driver option or anything else the successor needs goes here. A parameter here replaces an inherited one of the same name. With `root` in the result, kmorph adds `rd.retry`, `rd.timeout` and `rootdelay` values that keep the initramfs waiting for the root disk until the takeover; with `console` set, an earlycon for it, see [Successor console](#successor-console); with `dump` set, `iomem=relaxed`; for every DAXFS it keeps, a `kmorph.daxfs` word, see [Files that outlive the kernel](#files-that-outlive-the-kernel). `kmorph arm` prints the result. |
+| `cmdline` | | Parameters for the successor on top of what it inherits of this kernel's command line: the root file system and init (`root`, `rootfstype`, `rootflags`, `ro`, `rw`, `init`, `rd.*`, `ip`, `nfsroot`), what user space reads there (`systemd.*`, `net.ifnames`, `biosdevname`), the security policy (`selinux`, `enforcing`, `apparmor`, `security`, `lsm`, `audit`) and how the IOMMUs run (`intel_iommu`, `intremap`, `iommu`, `iommu.*`). The rest describes this kernel's machine, resources and boot, which the successor's own tree describes anew; a driver option or anything else the successor needs goes here. A parameter here replaces an inherited one of the same name. With `root` in the result, kmorph adds `rd.retry`, `rd.timeout` and `rootdelay` values that keep the initramfs waiting for the root disk until 90 seconds after the takeover, or without end with `initrd`; with `console` set, an earlycon for it, see [Successor console](#successor-console); with `dump` set, `iomem=relaxed`; for every DAXFS it keeps, a `kmorph.daxfs` word, see [Files that outlive the kernel](#files-that-outlive-the-kernel). `kmorph arm` prints the result. |
 | `devices` | | Devices handed to the successor, comma separated, as PCI addresses (`0000:09:00.0`) or as the names sysfs knows them by: a network interface (`enp61s0f1`), a block device (`nvme0n1`), a framebuffer (`fb0`), a USB bus (`usb1`). A name resolves to the PCI function behind it. The successor owns these from boot, a NIC to be reachable while armed for instance; it adopts every other device at the takeover. |
 | `modules` | | Kernel modules the distro image builders add to the successor image, comma separated, such as drivers for devices in `devices`. The vsock transport needs no mention. Ignored with `initrd`, whose image carries its own. |
 | `standby` | | systemd units the successor runs before the takeover, comma separated. See [Standby services](#standby-services). |

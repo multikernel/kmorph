@@ -1014,8 +1014,8 @@ static void a_successor_without_the_tty_hands_on_its_own_earlycon(void)
 	CHECK_EQ(file_write(own_cmdline, own, sizeof(own) - 1), 0);
 	remove_successor();
 	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
-	CHECK_STREQ(calls.cmdline, "root=/dev/vda rd.retry=2147483647 rd.timeout=0 "
-		    "rootdelay=2147483647 earlycon=pl011,mmio32,0x9000000,115200 keep_bootcon");
+	CHECK_STREQ(calls.cmdline, "root=/dev/vda rd.retry=2147483647 rd.timeout=90 "
+		    "rootdelay=90 earlycon=pl011,mmio32,0x9000000,115200 keep_bootcon");
 	unlink(own_cmdline);
 	config_free(&cfg);
 }
@@ -1055,7 +1055,31 @@ static void arm_inherits_root_and_user_space_words_under_the_configured_ones(voi
 	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
 	CHECK_STREQ(calls.cmdline, "root=UUID=1234 ro net.ifnames=0 rd.lvm.lv=vg/root "
 		    "systemd.unit=multi-user.target loglevel=7 nvme.io_queue_depth=64 "
-		    "rd.retry=2147483647 rd.timeout=0 rootdelay=2147483647");
+		    "rd.retry=2147483647 rd.timeout=90 rootdelay=90");
+	unlink(own_cmdline);
+	config_free(&cfg);
+}
+
+static void the_wait_for_the_root_is_the_operators_to_set(void)
+{
+	static const char own[] = "root=/dev/vda\n";
+	struct mkfs fs = { sysfs };
+
+	setup();
+	parse_config("cpus = 1\nmemory = 1GB\nkernel = /boot/vmlinuz\n"
+		     "cmdline = rd.timeout=300\n");
+	CHECK_EQ(file_write(own_cmdline, own, sizeof(own) - 1), 0);
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
+	CHECK_STREQ(calls.cmdline, "root=/dev/vda rd.timeout=300 rd.retry=2147483647 rootdelay=90");
+	config_free(&cfg);
+
+	/* Not known to count from the takeover */
+	remove_successor();
+	parse_config("cpus = 1\nmemory = 1GB\nkernel = /boot/vmlinuz\n");
+	cfg.initrd = strdup(own_cmdline);
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
+	CHECK_STREQ(calls.cmdline, "root=/dev/vda rd.retry=2147483647 rd.timeout=0 "
+		    "rootdelay=2147483647");
 	unlink(own_cmdline);
 	config_free(&cfg);
 }
@@ -1627,6 +1651,7 @@ TEST_MAIN({
 	RUN(a_successor_without_the_tty_hands_on_its_own_earlycon);
 	RUN(a_successor_with_an_empty_tty_slot_hands_on_its_own_earlycon);
 	RUN(arm_inherits_root_and_user_space_words_under_the_configured_ones);
+	RUN(the_wait_for_the_root_is_the_operators_to_set);
 	RUN(arm_inherits_how_the_iommu_runs_under_the_configured_words);
 	RUN(arm_refuses_cpus_outside_the_pool);
 	RUN(arm_refuses_cpus_the_machine_lacks);

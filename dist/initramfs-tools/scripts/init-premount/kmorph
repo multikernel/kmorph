@@ -16,4 +16,9 @@ esac
 log_begin_msg "Waiting for the kmorph takeover"
 /usr/bin/kmorphd --wait || panic "kmorphd stopped before the takeover"
 log_end_msg
+
+# rootdelay counts from the start of init, which may be months ago; the root
+# device could appear only now.
+read -r now _ < /proc/uptime
+echo "starttime=${now%%.*}" >> /conf/param.conf
 exit 0

@@ -567,17 +567,26 @@ static const char *const inherited_params[] = {
 	"intel_iommu", "intremap", "iommu", "iommu.",
 };
 
-/* The root disk is the predecessor's until the takeover; the initramfs waits for it. */
+/*
+ * How long the initramfs waits for the root device, which is the
+ * predecessor's until the takeover. The images kmorph builds count from
+ * the takeover; one of the operator's own may count from its boot, and
+ * so waits without end.
+ */
 static const char *const root_wait_params[] = {
+	"rd.retry=2147483647", "rd.timeout=90", "rootdelay=90",
+};
+static const char *const own_image_root_wait_params[] = {
 	"rd.retry=2147483647", "rd.timeout=0", "rootdelay=2147483647",
 };
+#define ROOT_WAIT_PARAMS (sizeof(root_wait_params) / sizeof(root_wait_params[0]))
 
 static bool host_only(const char *word)
 {
 	size_t i;
 
 	/* The successor waits for the takeover, however long the host waited */
-	for (i = 0; i < sizeof(root_wait_params) / sizeof(root_wait_params[0]); i++)
+	for (i = 0; i < ROOT_WAIT_PARAMS; i++)
 		if (cmdline_named(word, root_wait_params[i]))
 			return true;
 	for (i = 0; i < sizeof(inherited_params) / sizeof(inherited_params[0]); i++)
@@ -641,6 +650,7 @@ static int add_daxfs(struct cmdline *line, const struct daxmounts *dax)
 static int successor_cmdline(const struct kmorph_config *cfg, const struct arm_hooks *h,
 			     const char *earlycon, const struct daxmounts *dax, char **out)
 {
+	const char *const *root_wait = cfg->initrd ? own_image_root_wait_params : root_wait_params;
 	struct cmdline line, mine = { 0 };
 	size_t i;
 	int ret;
@@ -653,8 +663,8 @@ static int successor_cmdline(const struct kmorph_config *cfg, const struct arm_h
 	for (i = 0; !ret && i < mine.count; i++)
 		ret = cmdline_append(&line, mine.words[i]);
 	if (!ret && cmdline_has(&line, "root"))
-		for (i = 0; !ret && i < sizeof(root_wait_params) / sizeof(root_wait_params[0]); i++)
-			ret = cmdline_add(&line, root_wait_params[i]);
+		for (i = 0; !ret && i < ROOT_WAIT_PARAMS; i++)
+			ret = cmdline_add(&line, root_wait[i]);
 	if (!ret && *earlycon) {
 		ret = cmdline_add(&line, earlycon);
 		if (!ret)
