@@ -8,7 +8,7 @@
  * ARMED -> SUSPECT -> FENCING -> FENCED -> TAKEN_OVER
  *   |                    ^  |
  *   +--- handover -------+  v
- *                   FENCE_FAILED (retried on later silence, bounded)
+ *                   FENCE_FAILED (retried, bounded)
  */
 
 enum takeover_state {
@@ -24,6 +24,7 @@ enum takeover_event {
 	TK_EV_PROBE_ALIVE,
 	TK_EV_PROBE_SILENT,
 	TK_EV_REQUEST,		/* the predecessor hands over; honoured only when ARMED */
+	TK_EV_RETRY,		/* time to try a failed fence or adoption again */
 };
 
 struct takeover;
@@ -44,6 +45,8 @@ struct takeover {
 	unsigned int fence_retries;
 	unsigned int silent;
 	unsigned int fence_attempts;
+	unsigned int retry_delay;	/* retry events between two adoptions */
+	unsigned int retry_in;
 	int last_error;
 };
 

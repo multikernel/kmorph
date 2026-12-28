@@ -4,8 +4,9 @@
 struct fake {
 	char calls[64];
 	int fence_fail_times;
-	int adopt_fail_once;
+	int adopt_fail_times;
 	int preserve_fail;
+	int reported_error;
 };
 
 static void record(struct fake *f, char c)
@@ -33,8 +34,8 @@ static int fake_adopt(void *ctx)
 	struct fake *f = ctx;
 
 	record(f, 'A');
-	if (f->adopt_fail_once) {
-		f->adopt_fail_once = 0;
+	if (f->adopt_fail_times > 0) {
+		f->adopt_fail_times--;
 		return -EIO;
 	}
 	return 0;
@@ -47,7 +48,15 @@ static int fake_preserve(void *ctx)
 	return f->preserve_fail ? -EIO : 0;
 }
 static int fake_reap(void *ctx) { record(ctx, 'R'); return 0; }
-static void fake_on_state(struct takeover *t, enum takeover_state s) { (void)t; (void)s; }
+
+/* What the daemon writes to its state file at each change. */
+static void fake_on_state(struct takeover *t, enum takeover_state s)
+{
+	struct fake *f = t->ctx;
+
+	(void)s;
+	f->reported_error = t->last_error;
+}
 
 static const struct takeover_ops ops = {
 	.fence = fake_fence,
@@ -92,7 +101,7 @@ static void threshold_runs_the_whole_sequence(void)
 	CHECK_EQ(t.state, TK_TAKEN_OVER);
 }
 
-static void fence_failure_is_retried_on_later_silence(void)
+static void fence_failure_is_retried(void)
 {
 	struct fake f = { .fence_fail_times = 1 };
 	struct takeover t;
@@ -102,7 +111,7 @@ static void fence_failure_is_retried_on_later_silence(void)
 	CHECK_EQ(t.state, TK_FENCE_FAILED);
 	CHECK_EQ(t.last_error, -ETIMEDOUT);
 	CHECK_STREQ(f.calls, "F");
-	takeover_handle(&t, TK_EV_PROBE_SILENT);
+	takeover_handle(&t, TK_EV_RETRY);
 	CHECK_EQ(t.state, TK_TAKEN_OVER);
 	CHECK_STREQ(f.calls, "FFAPR");
 }
@@ -114,36 +123,57 @@ static void fence_retries_are_bounded(void)
 	int i;
 
 	takeover_init(&t, &ops, &f, 1, 2);
+	takeover_handle(&t, TK_EV_PROBE_SILENT);
 	for (i = 0; i < 6; i++)
-		takeover_handle(&t, TK_EV_PROBE_SILENT);
+		takeover_handle(&t, TK_EV_RETRY);
 	CHECK_EQ(t.state, TK_FENCE_FAILED);
 	CHECK_STREQ(f.calls, "FFF");
 }
 
-static void fence_failure_is_retried_while_alive(void)
+static void retry_means_nothing_before_the_fence(void)
 {
-	struct fake f = { .fence_fail_times = 1 };
+	struct fake f = { 0 };
 	struct takeover t;
 
-	takeover_init(&t, &ops, &f, 1, 2);
+	takeover_init(&t, &ops, &f, 2, 1);
+	takeover_handle(&t, TK_EV_RETRY);
+	CHECK_EQ(t.state, TK_ARMED);
 	takeover_handle(&t, TK_EV_PROBE_SILENT);
-	takeover_handle(&t, TK_EV_PROBE_ALIVE);
-	CHECK_EQ(t.state, TK_TAKEN_OVER);
-	CHECK_STREQ(f.calls, "FFAPR");
+	takeover_handle(&t, TK_EV_RETRY);
+	CHECK_EQ(t.state, TK_SUSPECT);
+	CHECK_STREQ(f.calls, "");
 }
 
 static void adopt_failure_resumes_from_fenced(void)
 {
-	struct fake f = { .adopt_fail_once = 1 };
+	struct fake f = { .adopt_fail_times = 1 };
 	struct takeover t;
 
 	takeover_init(&t, &ops, &f, 1, 0);
 	takeover_handle(&t, TK_EV_PROBE_SILENT);
 	CHECK_EQ(t.state, TK_FENCED);
-	CHECK_EQ(t.last_error, -EIO);
-	takeover_handle(&t, TK_EV_PROBE_SILENT);
+	CHECK_EQ(f.reported_error, -EIO);
+	takeover_handle(&t, TK_EV_RETRY);
 	CHECK_EQ(t.state, TK_TAKEN_OVER);
+	CHECK_EQ(f.reported_error, 0);
 	CHECK_STREQ(f.calls, "FAAPR");
+}
+
+static void adopt_retries_slow_down_but_never_end(void)
+{
+	struct fake f = { .adopt_fail_times = 20 };
+	struct takeover t;
+	int i;
+
+	takeover_init(&t, &ops, &f, 1, 0);
+	takeover_handle(&t, TK_EV_PROBE_SILENT);
+	for (i = 0; i < 7; i++)
+		takeover_handle(&t, TK_EV_RETRY);
+	CHECK_STREQ(f.calls, "FAAAA");
+	for (i = 0; i < 2000 && t.state != TK_TAKEN_OVER; i++)
+		takeover_handle(&t, TK_EV_RETRY);
+	CHECK_EQ(t.state, TK_TAKEN_OVER);
+	CHECK(i > 500);
 }
 
 static void preserve_failure_keeps_memory_unreaped(void)
@@ -194,10 +224,11 @@ static void state_names_are_stable(void)
 TEST_MAIN({
 	RUN(silence_below_threshold_only_suspects);
 	RUN(threshold_runs_the_whole_sequence);
-	RUN(fence_failure_is_retried_on_later_silence);
+	RUN(fence_failure_is_retried);
 	RUN(fence_retries_are_bounded);
-	RUN(fence_failure_is_retried_while_alive);
+	RUN(retry_means_nothing_before_the_fence);
 	RUN(adopt_failure_resumes_from_fenced);
+	RUN(adopt_retries_slow_down_but_never_end);
 	RUN(preserve_failure_keeps_memory_unreaped);
 	RUN(request_event_starts_takeover_directly);
 	RUN(request_is_ignored_once_suspect);

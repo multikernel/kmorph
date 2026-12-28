@@ -173,7 +173,18 @@ static int epoll_add(int epfd, int fd, uint32_t events)
 	return epoll_ctl(epfd, EPOLL_CTL_ADD, fd, &ev) < 0 ? -errno : 0;
 }
 
-/* One probe per tick; a probe still pending at the next tick has timed out. */
+static void drop_probe(struct daemon *d)
+{
+	if (d->probe_fd < 0)
+		return;
+	close(d->probe_fd);
+	d->probe_fd = -1;
+}
+
+/*
+ * One probe per tick; a probe still pending at the next tick has timed out.
+ * From the fence on there is nobody to probe, and the ticks drive retries.
+ */
 static void on_tick(struct daemon *d)
 {
 	uint64_t expirations;
@@ -181,13 +192,17 @@ static void on_tick(struct daemon *d)
 
 	if (read(d->timer_fd, &expirations, sizeof(expirations)) < 0)
 		return;
-	if (d->tk.state >= TK_FENCING)
+	if (d->tk.state >= TK_FENCING) {
+		drop_probe(d);
+		takeover_handle(&d->tk, TK_EV_RETRY);
 		return;
+	}
 
 	if (d->probe_fd >= 0) {
-		close(d->probe_fd);
-		d->probe_fd = -1;
+		drop_probe(d);
 		deliver_probe(d, ETIMEDOUT);
+		if (d->tk.state >= TK_FENCING)
+			return;
 	}
 
 	fd = probe_start(PROBE_CID_PREDECESSOR, PROBE_PORT);
