@@ -1284,6 +1284,69 @@ static void arm_refuses_a_pool_baseline_with_an_unknown_device(void)
 	config_free(&cfg);
 }
 
+static void put_iommu(const char *id, const char *iommu, const char *type)
+{
+	char path[1024], target[128];
+
+	snprintf(target, sizeof(target), "../../iommu/%s", iommu);
+	snprintf(path, sizeof(path), "%s/%s/iommu", pci_root, id);
+	unlink(path);
+	CHECK_EQ(symlink(target, path), 0);
+	snprintf(path, sizeof(path), "%s/%s/iommu_group", pci_root, id);
+	mkdir(path, 0755);
+	snprintf(path, sizeof(path), "%s/%s/iommu_group/type", pci_root, id);
+	CHECK_EQ(file_write(path, type, strlen(type)), 0);
+}
+
+static void drop_iommu(const char *id)
+{
+	char path[1024];
+
+	snprintf(path, sizeof(path), "%s/%s/iommu", pci_root, id);
+	unlink(path);
+}
+
+static int arm_behind(const char *devices, const char *iommu, const char *type)
+{
+	struct mkfs fs = { sysfs };
+	char text[256], err[64];
+	int ret;
+
+	setup();
+	config_free(&cfg);
+	snprintf(text, sizeof(text), "cpus = 1\nmemory = 1GB\nkernel = /boot/vmlinuz\n%s", devices);
+	config_parse(text, &cfg, err, sizeof(err));
+	put_pci_device("0000:09:00.0", "0x1af4\n", "0x1041\n");
+	put_iommu("0000:09:00.0", iommu, type);
+	ret = arm_run(&cfg, "generation-1", &fs, &hooks);
+	drop_iommu("0000:09:00.0");
+	config_free(&cfg);
+	return ret;
+}
+
+static void arm_refuses_an_iommu_no_successor_can_take_over(void)
+{
+	CHECK_EQ(arm_behind("", "smmu.0x2b400000", "DMA\n"), -EOPNOTSUPP);
+	CHECK_STREQ(calls.seq, "");
+	CHECK_EQ(arm_behind("", "virtio0", "DMA-FQ\n"), -EOPNOTSUPP);
+	CHECK_STREQ(calls.seq, "");
+}
+
+static void arm_accepts_the_iommus_a_successor_takes_over(void)
+{
+	CHECK_EQ(arm_behind("", "smmu3.0x9050000", "DMA\n"), 0);
+	CHECK_EQ(arm_behind("", "dmar0", "DMA-FQ\n"), 0);
+	CHECK_EQ(arm_behind("", "ivhd0", "DMA-FQ\n"), 0);
+}
+
+static void a_passthrough_iommu_matters_only_to_a_lent_device(void)
+{
+	CHECK_EQ(arm_behind("", "smmu.0x2b400000", "identity\n"), 0);
+	CHECK_EQ(arm_behind("devices = 0000:09:00.0\n", "smmu.0x2b400000", "identity\n"),
+		 -EOPNOTSUPP);
+	CHECK_STREQ(calls.seq, "");
+}
+
 static void missing_pool_devices_are_added_by_overlay(void)
 {
 	struct mkfs fs = { sysfs };
@@ -1678,6 +1741,9 @@ TEST_MAIN({
 	RUN(arm_waits_for_the_dump_of_the_predecessor);
 	RUN(a_failed_pool_keeps_the_record_of_the_kept_memory);
 	RUN(arm_refuses_a_pool_baseline_with_an_unknown_device);
+	RUN(arm_refuses_an_iommu_no_successor_can_take_over);
+	RUN(arm_accepts_the_iommus_a_successor_takes_over);
+	RUN(a_passthrough_iommu_matters_only_to_a_lent_device);
 	RUN(missing_pool_devices_are_added_by_overlay);
 	RUN(arm_uses_the_configured_initrd_over_the_default);
 	RUN(arm_refuses_a_missing_image_before_creating_the_instance);

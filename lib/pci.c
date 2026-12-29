@@ -97,6 +97,34 @@ bool pci_is_bridge(const struct pci_ids *d)
 	return d->class >> 16 == 0x06;
 }
 
+int pci_iommu_name(const char *sysfs_root, const char *pci_id, char *name, size_t size)
+{
+	char path[PATH_MAX], target[PATH_MAX];
+	ssize_t n;
+
+	snprintf(path, sizeof(path), "%s/%s/iommu", sysfs_root, pci_id);
+	n = readlink(path, target, sizeof(target) - 1);
+	/* An IOMMU that is a PCI function itself has a directory of that name */
+	if (n < 0)
+		return errno == EINVAL ? -ENOENT : -errno;
+	target[n] = '\0';
+	snprintf(name, size, "%s", basename(target));
+	return 0;
+}
+
+bool pci_iommu_passthrough(const char *sysfs_root, const char *pci_id)
+{
+	char path[PATH_MAX], *type;
+	bool identity;
+
+	snprintf(path, sizeof(path), "%s/%s/iommu_group/type", sysfs_root, pci_id);
+	if (file_read_string(path, &type))
+		return false;
+	identity = !strcmp(type, "identity");
+	free(type);
+	return identity;
+}
+
 /* A sysfs attribute is written whole, and never created when absent. */
 static int write_attr(const char *path, const char *value)
 {

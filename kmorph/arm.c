@@ -131,6 +131,58 @@ static int check_pool_fits(const struct pool_view *pool, const struct kmorph_con
 	return 0;
 }
 
+/* As the drivers of the IOMMUs a multikernel kernel can take over name them in sysfs */
+static bool iommu_takeable(const char *name)
+{
+	static const char *const prefixes[] = { "smmu3.", "dmar", "ivhd" };
+	size_t i;
+
+	for (i = 0; i < sizeof(prefixes) / sizeof(*prefixes); i++)
+		if (!strncmp(name, prefixes[i], strlen(prefixes[i])))
+			return true;
+	return false;
+}
+
+/*
+ * An IOMMU nobody takes over goes on translating through the dead kernel's
+ * tables, and the devices behind it are lost to the successor.
+ */
+static int check_iommus(const struct kmorph_config *cfg, const char *pci_root)
+{
+	struct pci_list all;
+	size_t i;
+	int ret;
+
+	ret = pci_list_all(pci_root, &all);
+	if (ret) {
+		log_err("cannot list the PCI devices in %s: %s", pci_root, strerror(-ret));
+		return ret;
+	}
+	for (i = 0; !ret && i < all.count; i++) {
+		const char *id = all.devs[i].id;
+		char iommu[64];
+
+		ret = pci_iommu_name(pci_root, id, iommu, sizeof(iommu));
+		if (ret == -ENOENT) {
+			ret = 0;
+			continue;
+		}
+		if (ret) {
+			log_err("cannot tell the IOMMU of %s: %s", id, strerror(-ret));
+			break;
+		}
+		if (iommu_takeable(iommu))
+			continue;
+		/* A device lent to the successor is translated whatever this kernel's default */
+		if (pci_iommu_passthrough(pci_root, id) && !strlist_has(&cfg->devices, id))
+			continue;
+		log_err("%s is behind IOMMU %s, which a successor cannot take over", id, iommu);
+		ret = -EOPNOTSUPP;
+	}
+	pci_list_free(&all);
+	return ret;
+}
+
 /* The baseline names devices by vendor and device id, read from sysfs. */
 static int lookup_devices(const struct kmorph_config *cfg, const char *pci_root,
 			  struct pci_list *out)
@@ -1068,6 +1120,9 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 	resolved.cpus = cpus;
 	cfg = &resolved;
 
+	ret = check_iommus(cfg, h->pci_root);
+	if (ret)
+		goto out;
 	ret = ensure_pool(cfg, &machine, fs, h);
 	if (ret)
 		goto out;

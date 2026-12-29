@@ -288,14 +288,16 @@ successor answers and sees this kernel alive, and fails when that takes
 more than a minute, leaving the successor in place for a look at its
 console until `kmorph disarm`. While a successor exists, arm fails and
 leaves it untouched, and so does starting `kmorph.service`. It also fails
-while the predecessor's memory waits for its [dump](#crash-dumps). The
-instance is named after the generation it starts: a host's successor is
-`generation-1`, and a kernel that is `generation-N` arms
-`generation-N+1`, so each kernel finds the successor it armed. The
-config is appended as a second cpio archive the kernel unpacks after the
-first, so the successor always boots with the config arm just read. With
-the image already built, the command takes about as long as the successor
-takes to boot.
+while the predecessor's memory waits for its [dump](#crash-dumps), and
+on a machine where an IOMMU other than an Arm SMMUv3, an Intel VT-d or
+an AMD-Vi unit translates for a PCI device, as the successor could not
+take that IOMMU over. The instance is named after the generation it
+starts: a host's successor is `generation-1`, and a kernel that is
+`generation-N` arms `generation-N+1`, so each kernel finds the successor
+it armed. The config is appended as a second cpio archive the kernel
+unpacks after the first, so the successor always boots with the config
+arm just read. With the image already built, the command takes about as
+long as the successor takes to boot.
 
 **config** prints what the config sets KEY to, a list with spaces between
 its items, after checking the whole config. The image builders and units

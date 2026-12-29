@@ -57,6 +57,36 @@ static void lists_every_device_in_sysfs_order(void)
 	CHECK_EQ(pci_list_all("/nonexistent/pci", &all), -ENOENT);
 }
 
+static void tells_the_iommu_a_function_is_behind(void)
+{
+	char path[512], name[32];
+
+	CHECK_EQ(pci_iommu_name(root, "0000:09:00.0", name, sizeof(name)), -ENOENT);
+	CHECK(!pci_iommu_passthrough(root, "0000:09:00.0"));
+
+	snprintf(path, sizeof(path), "%s/0000:09:00.0/iommu", root);
+	CHECK_EQ(symlink("../../platform/9050000.smmuv3/iommu/smmu3.0x9050000", path), 0);
+	CHECK_EQ(pci_iommu_name(root, "0000:09:00.0", name, sizeof(name)), 0);
+	CHECK_STREQ(name, "smmu3.0x9050000");
+
+	snprintf(path, sizeof(path), "%s/0000:09:00.0/iommu_group", root);
+	mkdir(path, 0755);
+	snprintf(path, sizeof(path), "%s/0000:09:00.0/iommu_group/type", root);
+	CHECK_EQ(file_write(path, "DMA-FQ\n", 7), 0);
+	CHECK(!pci_iommu_passthrough(root, "0000:09:00.0"));
+	CHECK_EQ(file_write(path, "identity\n", 9), 0);
+	CHECK(pci_iommu_passthrough(root, "0000:09:00.0"));
+}
+
+static void a_function_that_is_an_iommu_is_behind_none(void)
+{
+	char path[512], name[32];
+
+	snprintf(path, sizeof(path), "%s/0000:00:01.2/iommu", root);
+	mkdir(path, 0755);
+	CHECK_EQ(pci_iommu_name(root, "0000:00:01.2", name, sizeof(name)), -ENOENT);
+}
+
 static void unknown_device_is_enoent(void)
 {
 	struct pci_ids ids;
@@ -79,6 +109,8 @@ TEST_MAIN({
 	}
 	RUN(reads_vendor_and_device_from_sysfs);
 	RUN(lists_every_device_in_sysfs_order);
+	RUN(tells_the_iommu_a_function_is_behind);
+	RUN(a_function_that_is_an_iommu_is_behind_none);
 	RUN(unknown_device_is_enoent);
 	RUN(malformed_id_is_rejected);
 })
