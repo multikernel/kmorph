@@ -40,9 +40,12 @@ case "$(modinfo -k "$version" -F filename mk_transport 2>/dev/null)" in
 /*) transport=module ;;
 esac
 
+# depmod writes it whenever modules are installed, whose own times may be old.
+modules_dep="/lib/modules/$version/modules.dep"
+
 # What the image depends on beyond the files it was built from.
 stamp() {
-	echo "kernel=$version"
+	echo "kernel=$KMORPH_KERNEL_VERSION"
 	echo "standby=$standby"
 	[ -z "$standby" ] || echo "standby image format=initramfs"
 	echo "standby_files=$(conf_key standby_files)"
@@ -222,7 +225,7 @@ build_standby() {
 	(set -o pipefail; cd "$staging" && find . -print0 | cpio -0o -H newc --quiet | gzip) \
 		> "$IMAGE.tmp" || return 1
 	mv "$IMAGE.tmp" "$IMAGE"
-	grep -v '^/var/' "$files" > "$MANIFEST"
+	{ grep -v '^/var/' "$files"; echo "$modules_dep"; } > "$MANIFEST"
 	stamp > "$STAMP"
 	echo "kmorph-mkimage: standby image $IMAGE ($(du -sh "$staging" | cut -f1) root) for: $standby"
 }
@@ -246,7 +249,7 @@ build_distro() {
 		false
 	fi && lists_transport "$list" "$IMAGE.tmp" || { rm -f "$IMAGE.tmp"; return 1; }
 	mv "$IMAGE.tmp" "$IMAGE"
-	echo "$KMORPHD" > "$MANIFEST"
+	printf '%s\n' "$KMORPHD" "$modules_dep" > "$MANIFEST"
 	stamp > "$STAMP"
 }
 
