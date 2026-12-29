@@ -43,6 +43,123 @@ esac
 # depmod writes it whenever modules are installed, whose own times may be old.
 modules_dep="/lib/modules/$version/modules.dep"
 
+PCI_ID='^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$'
+
+warn() { echo "kmorph-mkimage: $*" >&2; }
+
+# The modaliases of a device and of what it sits on, up to its PCI
+# function. The bridges above are not the successor's.
+aliases_up() {
+	local d found=
+
+	d=$(readlink -f "$1")
+	while [ -n "$d" ] && [ "$d" != /sys/devices ]; do
+		[ -f "$d/modalias" ] && found+="$d/modalias"$'\n'
+		if [[ ${d##*/} =~ $PCI_ID ]]; then
+			printf %s "$found"
+			return
+		fi
+		d=${d%/*}
+	done
+}
+
+# Where sysfs has the device a config names, by PCI address or by name.
+config_device() {
+	local d
+
+	for d in /sys/bus/pci/devices /sys/class/net /sys/class/block /sys/class/graphics \
+		 /sys/bus/usb/devices; do
+		[ -e "$d/$1" ] && { readlink -f "$d/$1"; return; }
+	done
+}
+
+# The devices whose drivers the successor needs before it can load any
+# from the disk: those it owns from boot, the NICs kmorphd restores, and
+# in a standby image, which gets none by itself, the root disk. WiFi is
+# not restored, it needs more than its addresses.
+needed_aliases() {
+	local dev d
+
+	for dev in $(conf_key devices); do
+		d=$(config_device "$dev")
+		while [ -n "$d" ] && ! [[ ${d##*/} =~ $PCI_ID ]]; do
+			d=${d%/*}
+		done
+		[ -n "$d" ] && find "$d" -name modalias
+	done
+	# Not by their interfaces alone, which may not be there yet early in the boot
+	for d in /sys/bus/pci/devices/*; do
+		case "$(cat "$d/class" 2>/dev/null)" in
+		0x0200*|0x0207*) echo "$(readlink -f "$d")/modalias" ;;
+		esac
+	done
+	for d in /sys/class/net/*; do
+		[ -e "$d/phy80211" ] || aliases_up "$d"
+	done
+	[ -n "$standby" ] || return 0
+	d=$(readlink -f "/sys/class/block/$(basename "$(readlink -f "$(findmnt -no SOURCE /)")")")
+	aliases_up "$d"
+	# A multipath NVMe disk sits on its subsystem, beside its controllers
+	if [[ $d =~ ^.*/nvme-subsys[0-9]+ ]]; then
+		for d in "${BASH_REMATCH[0]}"/nvme*; do
+			aliases_up "$d"
+		done
+	fi
+}
+
+# The modules among the names given, leaving out what is built in.
+only_modules() {
+	local m
+
+	for m; do
+		case "$(modinfo -k "$version" -F filename "$m" 2>/dev/null)" in
+		*/*) echo "$m" ;;
+		esac
+	done
+}
+
+# The modules the successor's kernel has for a modalias; fails when it
+# has no driver at all.
+modules_for() {
+	local found
+
+	found=$(modprobe -S "$version" -R "$1" 2>/dev/null) || return
+	only_modules $found
+}
+
+# By modalias and not by the names of the modules loaded here, as the
+# successor's kernel may have others.
+detect_drivers() {
+	local f d driver
+
+	# A kernel without modules has every driver built in, or not at all
+	[ -f "$modules_dep" ] || return 0
+	{
+		needed_aliases | sort -u | while read -r f; do
+			modules_for "$(cat "$f")" && continue
+			# Built in, which older kernels do not list by modalias
+			d=${f%/*}
+			[ -e "$d/driver" ] || continue
+			driver=$d/driver
+			[ -e "$driver/module" ] && driver+=/module
+			driver=$(basename "$(readlink -f "$driver")")
+			[ -n "$(modinfo -k "$version" -F filename "$driver" 2>/dev/null)" ] ||
+				warn "kernel $version has no driver for ${d##*/}, which $driver drives here"
+		done
+		# A PHY has no modalias
+		for d in /sys/class/net/*/phydev/driver/module; do
+			[ -e "$d" ] && only_modules "$(basename "$(readlink -f "$d")")"
+		done
+		if [ -n "$standby" ]; then
+			modules_for "fs-$(findmnt -no FSTYPE /)"
+			# The standby link
+			modules_for virtio:d00000001v00000000
+		fi
+	} | sort -u
+}
+
+drivers=$(detect_drivers)
+
 # What the image depends on beyond the files it was built from.
 stamp() {
 	echo "kernel=$KMORPH_KERNEL_VERSION"
@@ -52,6 +169,9 @@ stamp() {
 	echo "modules=$(conf_key modules)"
 	echo "transport=$transport"
 	echo "network_root=$(conf_key network_root)"
+	# A line each: only one the image lacks makes it stale, as a device
+	# not seen now may just be late.
+	[ -z "$drivers" ] || printf 'driver=%s\n' $drivers
 }
 
 stale_reason() {
@@ -78,8 +198,6 @@ case "$mode" in
 	echo "kmorph-mkimage: rebuilding $IMAGE: $reason"
 	;;
 esac
-
-warn() { echo "kmorph-mkimage: $*" >&2; }
 
 # The image builders only warn about a module they leave out.
 lists_transport() {
@@ -256,7 +374,7 @@ build_distro() {
 build() {
 	# The hooks copy this one, so that the manifest names the file in the image.
 	KMORPHD=$(command -v kmorphd) || { warn "kmorphd not found"; return 1; }
-	KMORPH_MODULES="${transport:+mk_transport }$(conf_key modules)"
+	KMORPH_MODULES="${transport:+mk_transport }$(echo $drivers) $(conf_key modules)"
 	export KMORPHD KMORPH_MODULES
 
 	mkdir -p "$(dirname "$IMAGE")"
