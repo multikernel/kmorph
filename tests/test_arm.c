@@ -1223,6 +1223,22 @@ static void a_new_pool_claims_the_memory_kept_at_the_takeover(void)
 	config_free(&cfg);
 }
 
+static void arm_waits_for_the_dump_of_the_predecessor(void)
+{
+	struct arm_hooks h = hooks;
+	struct mkfs fs = { sysfs };
+	char pending[512];
+
+	setup();
+	snprintf(pending, sizeof(pending), "%s/dump-pending", sysfs);
+	h.dump_pending_path = pending;
+	CHECK_EQ(file_write(pending, "dump 0x1000 0x1000\n", 19), 0);
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &h), -EBUSY);
+	unlink(pending);
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &h), 0);
+	config_free(&cfg);
+}
+
 /* A baseline refused for any reason, a CPU the kernel keeps for instance, must not lose the memory. */
 static void a_failed_pool_keeps_the_record_of_the_kept_memory(void)
 {
@@ -1659,6 +1675,7 @@ TEST_MAIN({
 	RUN(arm_initialises_the_pool_when_there_is_none);
 	RUN(new_pool_headroom_is_one_memory_granule);
 	RUN(a_new_pool_claims_the_memory_kept_at_the_takeover);
+	RUN(arm_waits_for_the_dump_of_the_predecessor);
 	RUN(a_failed_pool_keeps_the_record_of_the_kept_memory);
 	RUN(arm_refuses_a_pool_baseline_with_an_unknown_device);
 	RUN(missing_pool_devices_are_added_by_overlay);

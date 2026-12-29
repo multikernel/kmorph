@@ -6,7 +6,6 @@ struct fake {
 	int fence_fail_times;
 	int devices_fail;
 	int adopt_fail_times;
-	int preserve_fail;
 	int reported_error;
 };
 
@@ -49,14 +48,6 @@ static int fake_adopt(void *ctx)
 	}
 	return 0;
 }
-static int fake_preserve(void *ctx)
-{
-	struct fake *f = ctx;
-
-	record(f, 'P');
-	return f->preserve_fail ? -EIO : 0;
-}
-static int fake_reap(void *ctx) { record(ctx, 'R'); return 0; }
 
 /* What the daemon writes to its state file at each change. */
 static void fake_on_state(struct takeover *t, enum takeover_state s)
@@ -71,8 +62,6 @@ static const struct takeover_ops ops = {
 	.fence = fake_fence,
 	.devices = fake_devices,
 	.adopt = fake_adopt,
-	.preserve = fake_preserve,
-	.reap = fake_reap,
 	.on_state = fake_on_state,
 };
 
@@ -103,11 +92,11 @@ static void threshold_runs_the_whole_sequence(void)
 	takeover_handle(&t, TK_EV_PROBE_SILENT);
 	takeover_handle(&t, TK_EV_PROBE_SILENT);
 	CHECK_EQ(t.state, TK_TAKEN_OVER);
-	CHECK_STREQ(f.calls, "FDAPR");
+	CHECK_STREQ(f.calls, "FDA");
 	CHECK_EQ(takeover_error(&t), 0);
 	takeover_handle(&t, TK_EV_PROBE_SILENT);
 	takeover_handle(&t, TK_EV_PROBE_ALIVE);
-	CHECK_STREQ(f.calls, "FDAPR");
+	CHECK_STREQ(f.calls, "FDA");
 	CHECK_EQ(t.state, TK_TAKEN_OVER);
 }
 
@@ -123,7 +112,7 @@ static void fence_failure_is_retried(void)
 	CHECK_STREQ(f.calls, "F");
 	takeover_handle(&t, TK_EV_RETRY);
 	CHECK_EQ(t.state, TK_TAKEN_OVER);
-	CHECK_STREQ(f.calls, "FFDAPR");
+	CHECK_STREQ(f.calls, "FFDA");
 }
 
 static void fence_retries_are_bounded(void)
@@ -166,7 +155,7 @@ static void adopt_failure_resumes_from_fenced(void)
 	takeover_handle(&t, TK_EV_RETRY);
 	CHECK_EQ(t.state, TK_TAKEN_OVER);
 	CHECK_EQ(f.reported_error, 0);
-	CHECK_STREQ(f.calls, "FDAAPR");
+	CHECK_STREQ(f.calls, "FDAA");
 }
 
 static void adopt_retries_slow_down_but_never_end(void)
@@ -197,19 +186,7 @@ static void device_failure_is_reported_but_holds_nothing_up(void)
 	takeover_handle(&t, TK_EV_RETRY);
 	CHECK_EQ(t.state, TK_TAKEN_OVER);
 	CHECK_EQ(f.reported_error, -ENODEV);
-	CHECK_STREQ(f.calls, "FDAAPR");
-}
-
-static void preserve_failure_keeps_memory_unreaped(void)
-{
-	struct fake f = { .preserve_fail = 1 };
-	struct takeover t;
-
-	takeover_init(&t, &ops, &f, 1, 0);
-	takeover_handle(&t, TK_EV_PROBE_SILENT);
-	CHECK_EQ(t.state, TK_TAKEN_OVER);
-	CHECK_EQ(takeover_error(&t), -EIO);
-	CHECK_STREQ(f.calls, "FDAP");
+	CHECK_STREQ(f.calls, "FDAA");
 }
 
 static void request_event_starts_takeover_directly(void)
@@ -220,7 +197,7 @@ static void request_event_starts_takeover_directly(void)
 	takeover_init(&t, &ops, &f, 5, 0);
 	takeover_handle(&t, TK_EV_REQUEST);
 	CHECK_EQ(t.state, TK_TAKEN_OVER);
-	CHECK_STREQ(f.calls, "FDAPR");
+	CHECK_STREQ(f.calls, "FDA");
 }
 
 static void request_is_ignored_once_suspect(void)
@@ -254,7 +231,6 @@ TEST_MAIN({
 	RUN(adopt_failure_resumes_from_fenced);
 	RUN(adopt_retries_slow_down_but_never_end);
 	RUN(device_failure_is_reported_but_holds_nothing_up);
-	RUN(preserve_failure_keeps_memory_unreaped);
 	RUN(request_event_starts_takeover_directly);
 	RUN(request_is_ignored_once_suspect);
 	RUN(state_names_are_stable);

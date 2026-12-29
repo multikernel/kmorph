@@ -1,7 +1,9 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <inttypes.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -10,6 +12,7 @@
 
 #include "kmorph/dump.h"
 #include "kmorph/elfcore.h"
+#include "kmorph/file.h"
 
 #define DUMP_CHUNK (1 << 20)
 /* r->size comes from a device-tree reg cell; cap it against a garbled tree. */
@@ -301,5 +304,62 @@ out:
 	free(buf);
 	elfcore_layout_free(&layout);
 	close(src.fd);
+	return ret;
+}
+
+#define PENDING_LINE_MAX 48
+
+static size_t pending_lines(char *text, const char *word, const struct rangeset *s)
+{
+	size_t i, n = 0;
+
+	for (i = 0; i < s->count; i++)
+		n += sprintf(text + n, "%s %#" PRIx64 " %#" PRIx64 "\n", word, s->r[i].base,
+			     s->r[i].size);
+	return n;
+}
+
+int dump_pending_write(const char *path, const struct rangeset *dump,
+		       const struct rangeset *reap)
+{
+	char *text = malloc((dump->count + reap->count) * PENDING_LINE_MAX + 1);
+	size_t n;
+	int ret;
+
+	if (!text)
+		return -ENOMEM;
+	n = pending_lines(text, "dump", dump);
+	n += pending_lines(text + n, "reap", reap);
+	ret = file_write(path, text, n);
+	free(text);
+	return ret;
+}
+
+int dump_pending_read(const char *path, struct rangeset *dump, struct rangeset *reap)
+{
+	char *text, *line, *save;
+	int ret;
+
+	ret = file_read_string(path, &text);
+	if (ret)
+		return ret;
+	for (line = strtok_r(text, "\n", &save); line && !ret; line = strtok_r(NULL, "\n", &save)) {
+		uint64_t base, size;
+		char word[8];
+
+		if (sscanf(line, "%7s %" SCNx64 " %" SCNx64, word, &base, &size) != 3 || !size)
+			ret = -EINVAL;
+		else if (!strcmp(word, "dump"))
+			ret = rangeset_add(dump, base, size);
+		else if (!strcmp(word, "reap"))
+			ret = rangeset_add(reap, base, size);
+		else
+			ret = -EINVAL;
+	}
+	free(text);
+	if (ret) {
+		rangeset_free(dump);
+		rangeset_free(reap);
+	}
 	return ret;
 }

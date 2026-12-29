@@ -22,9 +22,9 @@ struct ops_env {
 	const char *devtree_root;
 	const char *sysfs_root;
 	const char *iomem_path;
-	const char *mem_path;
 	const char *block_size_path;	/* for a kernel that does not publish its memory granule */
-	const char *dump_path;		/* NULL: reap the predecessor's memory at once */
+	const char *dump_path;		/* NULL: adopt the predecessor's memory at once */
+	const char *dump_pending_path;	/* where the memory left for kmorph dump is recorded */
 	const char *pci_bus;		/* the PCI bus in sysfs */
 	bool reset_devices;		/* reset each adopted device before its driver binds */
 	int (*fence_fn)(int mk_id);
@@ -47,7 +47,6 @@ struct ops {
 	struct cpulist faulty_cpus;	/* named in the kernel's faults node */
 	struct takeable takeable;
 	struct rangeset adoptable;	/* takeable memory the kernel can hot-add */
-	struct rangeset preserved;	/* adoptable memory left unclaimed for now */
 	struct range pool_claim;	/* takeable memory kept for the next pool */
 	struct rangeset daxfs;		/* regions of the DAXFS to mount again, never adopted */
 	const char **foreign;		/* PCI ids of the predecessor's devices */
@@ -63,8 +62,6 @@ int ops_adopt_devices(struct ops *o);
 /* Adopts the devices and puts the network identity back; the first failure of either. */
 int ops_devices(struct ops *o);
 int ops_adopt(struct ops *o);
-int ops_preserve(struct ops *o);
-int ops_reap(struct ops *o);
 
 /* Adapters for the state machine; on_state is left for the daemon to set. */
 extern const struct takeover_ops ops_takeover_base;

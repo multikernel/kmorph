@@ -33,8 +33,6 @@ struct takeover_ops {
 	int (*fence)(void *ctx);
 	int (*devices)(void *ctx);	/* tried once; a failure is reported, not retried */
 	int (*adopt)(void *ctx);
-	int (*preserve)(void *ctx);
-	int (*reap)(void *ctx);
 	void (*on_state)(struct takeover *t, enum takeover_state state);
 };
 

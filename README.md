@@ -106,6 +106,8 @@ installs, from `dist/`:
 - `kmorph.service`, which arms at boot, keeps the successor's
   [network identity](#network-identity) current while armed, and disarms
   on stop;
+- `kmorph-dump.service`, which writes a [crash dump](#crash-dumps) after a
+  takeover, before `kmorph.service` arms again;
 - a kernel hook, for kernel-install and for Debian's `postinst.d`, that
   points the `kernel` key at the kernel just installed and rebuilds the
   successor image for it.
@@ -253,7 +255,7 @@ else has a default. `kmorph.conf.example` lists every key.
 | `probe_interval` | `100ms` | How often the predecessor is probed. A probe unanswered by the next one has timed out. |
 | `probe_timeouts` | `5` | Consecutive timeouts before the predecessor is declared dead. |
 | `fence_retries` | `3` | Retries of a fence that could not park every CPU. |
-| `dump` | | File to receive the predecessor's memory as a vmcore before it is reclaimed. A FIFO works. Unset: reclaim at once. See [Crash dumps](#crash-dumps). |
+| `dump` | | File on the machine's own file systems to receive the predecessor's memory as a vmcore before it is reclaimed. Unset: reclaim at once. See [Crash dumps](#crash-dumps). |
 | `reset_devices` | `yes` | Reset each adopted device before its driver binds, through its `reset` file in sysfs, or clear Bus Master Enable on a function the kernel has no way to reset. `no` leaves each device as the crash left it, for its driver to probe. |
 
 ## Commands
@@ -285,7 +287,8 @@ appended to it, and boots the successor. It succeeds once kmorphd in the
 successor answers and sees this kernel alive, and fails when that takes
 more than a minute, leaving the successor in place for a look at its
 console until `kmorph disarm`. While a successor exists, arm fails and
-leaves it untouched, and so does starting `kmorph.service`. The
+leaves it untouched, and so does starting `kmorph.service`. It also fails
+while the predecessor's memory waits for its [dump](#crash-dumps). The
 instance is named after the generation it starts: a host's successor is
 `generation-1`, and a kernel that is `generation-N` arms
 `generation-N+1`, so each kernel finds the successor it armed. The
@@ -347,7 +350,8 @@ TAKEN_OVER. Once the takeover is done, kmorphd also creates
 `/run/kmorph/taken-over`, for whatever runs next to wait for.
 
 TAKEN_OVER means that the predecessor is fenced and its CPUs and memory are
-adopted. A device that could not be taken does not hold it up, and shows in
+adopted, or with `dump` set, that its memory is left for
+`kmorph-dump.service`. A device that could not be taken does not hold it up, and shows in
 `error`. The root file system is mounted only afterwards, so the state says
 nothing about it.
 
@@ -581,8 +585,15 @@ the panic, the takeover, and the successor's login prompt.
 
 ## Crash dumps
 
-With `dump` set, the predecessor's memory is written to that file before it
-is reclaimed. The file is an ELF core in the format of kdump's
+With `dump` set, the takeover leaves the predecessor's memory unclaimed,
+and the machine comes back up on the successor's own memory.
+`kmorph-dump.service`, which `kmorph.service` starts once the local file
+systems are mounted, then writes that memory to the file and adopts it.
+The machine is in service while the dump is written. The next successor is
+armed only after it, since it is loaded into memory the dump has yet to
+copy.
+
+The file is an ELF core in the format of kdump's
 `/proc/vmcore`: one segment per memory range, the registers of every CPU at
 the moment it stopped, and the crashed kernel's VMCOREINFO, so `crash` and
 `makedumpfile` read it directly. Open it with the predecessor's vmlinux:
@@ -601,23 +612,11 @@ VMCOREINFO lets makedumpfile do that without the vmlinux:
 makedumpfile -c -d 31 predecessor.vmcore predecessor.small
 ```
 
-A successor with a NIC but no disk can stream the dump instead of storing
-it: make `dump` a FIFO and feed it to the network from the successor's
-init, and the whole core leaves the machine as it is written:
-
-```
-mkfifo /tmp/vmcore
-nc collector 9999 < /tmp/vmcore &
-```
-
-with `dump = /tmp/vmcore`. Zero pages are sent as zeros on a FIFO. Should
-the reader go away, the takeover goes on as for any failed dump.
-
 The successor reads the memory through `/dev/mem`. `kmorph arm` boots it
 with `iomem=relaxed`, so that `IO_STRICT_DEVMEM` does not get in the way,
 and the successor must not be booted locked down. If the dump fails, the
-memory stays unclaimed and readable rather than being destroyed. An
-upgrade writes no dump.
+memory stays unclaimed and readable rather than being destroyed, and the
+next successor is armed all the same. An upgrade writes no dump.
 
 ## What happens at a takeover
 
@@ -663,8 +662,9 @@ upgrade writes no dump.
    condemns, which the successor's kernel then shows in its device tree as
    `chosen/multikernel,faults`. CPUs named there stay parked and are not
    claimed.
-7. **Dump and reclaim.** With `dump` set, memory is held back until it has
-   been written to the dump file, then reclaimed.
+7. **Dump and reclaim.** With `dump` set, memory is held back until
+   `kmorph-dump.service` has written it to the dump file from the
+   machine's root, then reclaimed.
 8. **Console.** With `console_login` set, the login program is started on
    the serial line.
 
@@ -780,8 +780,10 @@ it.
    `device-add`, `iommu-add`, `cpu-add` and `memory-add` items. The kernel
    wakes fenced CPUs through the predecessor's park slot and hot-adds the
    memory.
-3. **Reap.** With a dump configured, memory is held back from that overlay,
-   written as a vmcore through `/dev/mem`, then adopted by a second overlay.
+3. **Reap.** With a dump configured, memory is held back from that overlay
+   and recorded in `/run/kmorph/dump-pending`. `kmorph-dump.service` writes
+   it as a vmcore through `/dev/mem`, then adopts it with an overlay of its
+   own.
 
 ### The daemon's states
 
@@ -793,7 +795,7 @@ ARMED ── timeout ──▶ SUSPECT ── ECONNRESET ──▶ ARMED
   └────────────────▶ FENCING ── lost CPU ──▶ FENCE_FAILED ──(retry)──▶ FENCING
                         │
                         ▼
-                     FENCED ── devices, adopt, dump, reap ──▶ TAKEN_OVER
+                     FENCED ── devices, adopt ──▶ TAKEN_OVER
 ```
 
 Every transition is logged and written to `/run/kmorph/state`. Retries come

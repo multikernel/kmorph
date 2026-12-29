@@ -1,6 +1,8 @@
 [Unit]
 Description=Arm a kmorph successor kernel and keep its network identity current
-After=local-fs.target
+# The next successor is loaded into memory the dump still has to copy.
+Wants=kmorph-dump.service
+After=local-fs.target kmorph-dump.service
 ConditionPathExists=/etc/kmorph/kmorph.conf
 
 [Service]

@@ -447,9 +447,9 @@ static int daemon_setup(struct daemon *d)
 		.devtree_root = DEVTREE_ROOT,
 		.sysfs_root = MKFS_ROOT,
 		.iomem_path = IOMEM_PATH,
-		.mem_path = DUMP_MEM_PATH,
 		.block_size_path = MEMORY_BLOCK_SIZE_PATH,
 		.dump_path = d->cfg.dump,
+		.dump_pending_path = DUMP_PENDING_PATH,
 		.pci_bus = PCI_BUS_ROOT,
 		.reset_devices = d->cfg.reset_devices,
 		.fence_fn = mksys_fence,
@@ -485,7 +485,7 @@ static int daemon_setup(struct daemon *d)
 	d->last_result = PROBE_ERROR;
 	d->probe_fd = -1;
 
-	/* A dump reader that goes away fails the dump, not the takeover */
+	/* The caller of kmorphd --wait may be gone by the takeover */
 	signal(SIGPIPE, SIG_IGN);
 	d->epfd = epoll_create1(EPOLL_CLOEXEC);
 	d->timer_fd = open_timer(d->cfg.probe_interval_ms);

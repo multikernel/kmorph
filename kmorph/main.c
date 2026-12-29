@@ -20,6 +20,7 @@
 #include "image.h"
 #include "mount.h"
 #include "upgrade.h"
+#include "vmcore.h"
 #include "watch.h"
 
 static int status_run(const struct kmorph_config *cfg, const char *name, const struct mkfs *fs)
@@ -55,7 +56,7 @@ static int status_run(const struct kmorph_config *cfg, const char *name, const s
 }
 
 static const char *const verbs[] = { "image", "arm", "disarm", "status", "upgrade", "watch", "mount",
-				      "drain", "undrain", "config" };
+				      "drain", "undrain", "config", "dump" };
 
 static void usage(void)
 {
@@ -130,6 +131,9 @@ int main(int argc, char **argv)
 		ret = status_run(&cfg, name, &fs);
 	else if (!strcmp(verb, "upgrade"))
 		ret = upgrade_run(&cfg, name, &fs);
+	/* For kmorph-dump.service alone */
+	else if (!strcmp(verb, "dump"))
+		ret = vmcore_run(&cfg, &fs, &vmcore_default_env);
 	/* For kmorph-upgrade.service alone, which stops the standby units in between */
 	else if (!strcmp(verb, "drain"))
 		ret = drain_start(&cfg, name, &drain_default_env);

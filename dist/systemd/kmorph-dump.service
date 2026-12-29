@@ -1,0 +1,10 @@
+[Unit]
+Description=Write the dump of the kernel kmorph took over from
+# The takeover leaves the predecessor's memory unclaimed for this, which
+# has the machine's file systems to write to and adopts the memory after.
+ConditionPathExists=/run/kmorph/dump-pending
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/kmorph dump

@@ -6,13 +6,14 @@
 
 #include "test.h"
 #include "fdt_helpers.h"
+#include "kmorph/dump.h"
 #include "kmorph/file.h"
 #include "kmorph/fdtutil.h"
 #include "ops.h"
 
 static char root[] = "/tmp/kmorph-test-ops-XXXXXX";
-static char devtree[512], sysfs[512], iomem[512], mem[512], dumpfile[512], blocksize[512];
-static char poolclaim[512], cmdline[512];
+static char devtree[512], sysfs[512], iomem[512], dumpfile[512], blocksize[512];
+static char poolclaim[512], cmdline[512], pending[512];
 static char pci[512];
 static int fenced_ids[8], fenced_count;
 
@@ -72,7 +73,6 @@ static void populate(void)
 	static const char iomem_text[] =
 		"00001000-0000ffff : Reserved\n"
 		"00200000-002fffff : System RAM\n";
-	static unsigned char image[0x200000];
 
 	mkdir(devtree, 0755);
 	mkdir_rel(devtree, "resources");
@@ -127,16 +127,6 @@ static void populate(void)
 
 	put(iomem, iomem_text, sizeof(iomem_text) - 1);
 	put(blocksize, "1000\n", 5);
-	memset(image, 0x5a, sizeof(image));
-	{
-		Elf64_Nhdr nh = { 5, 8, NT_PRSTATUS };
-
-		memset(image + 0x1000, 0, 0x400);
-		memcpy(image + 0x1000, &nh, sizeof(nh));
-		memcpy(image + 0x1000 + 12, "CORE", 5);
-		memset(image + 0x1000 + 20, 0xab, 8);
-	}
-	put(mem, image, sizeof(image));
 }
 
 static struct ops_env env;
@@ -146,8 +136,8 @@ static void setup_env(const char *dump)
 	env.devtree_root = devtree;
 	env.sysfs_root = sysfs;
 	env.iomem_path = iomem;
-	env.mem_path = mem;
 	env.dump_path = dump;
+	env.dump_pending_path = pending;
 	env.block_size_path = blocksize;
 	env.fence_fn = fake_fence;
 	env.pci_bus = pci;
@@ -380,18 +370,16 @@ static void adopt_without_dump_takes_everything(void)
 	ov = fdt_subnode_offset(dtbo, frag, "__overlay__");
 	CHECK(fdt_subnode_offset(dtbo, ov, "cpu-add") >= 0);
 	CHECK(fdt_subnode_offset(dtbo, ov, "memory-add") >= 0);
-	CHECK_EQ(o.preserved.count, 0);
+	CHECK(access(pending, F_OK) < 0);
 	free(dtbo);
-
-	CHECK_EQ(ops_preserve(&o), 0);
-	CHECK_EQ(ops_reap(&o), 0);
 	ops_free(&o);
 }
 
-static void adopt_with_dump_keeps_memory_until_reaped(void)
+static void adopt_with_dump_leaves_the_memory_for_kmorph_dump(void)
 {
+	struct rangeset memory = RANGESET_INIT, reap = RANGESET_INIT;
 	struct ops o;
-	void *dtbo, *data;
+	void *dtbo;
 	size_t len;
 	int frag, ov;
 
@@ -404,49 +392,38 @@ static void adopt_with_dump_keeps_memory_until_reaped(void)
 	ov = fdt_subnode_offset(dtbo, frag, "__overlay__");
 	CHECK(fdt_subnode_offset(dtbo, ov, "cpu-add") >= 0);
 	CHECK(fdt_subnode_offset(dtbo, ov, "memory-add") < 0);
-	CHECK_EQ(o.preserved.count, 3);
 	free(dtbo);
+	CHECK(access(dumpfile, F_OK) < 0);
 
-	CHECK_EQ(ops_preserve(&o), 0);
-	CHECK_EQ(file_read(dumpfile, &data, &len), 0);
-	{
-		Elf64_Ehdr *eh = data;
-		Elf64_Phdr *ph = (Elf64_Phdr *)((char *)data + eh->e_phoff);
-
-		CHECK_EQ(memcmp(eh->e_ident, ELFMAG, SELFMAG), 0);
-		CHECK_EQ(eh->e_phnum, 4);		/* PT_NOTE + 3 takeable ranges */
-		CHECK_EQ(ph[0].p_type, PT_NOTE);
-		CHECK_EQ(ph[0].p_filesz, 28);		/* one CORE note: 12 + 8 + 8 */
-		CHECK_EQ(ph[1].p_paddr, 0x1000);
-		CHECK_EQ(ph[3].p_paddr, 0x100000);
-		CHECK_EQ(((unsigned char *)data)[ph[3].p_offset], 0x5a);
-	}
-	free(data);
-
-	CHECK_EQ(ops_reap(&o), 0);
-	dtbo = read_blob("overlays/new", &len);
-	frag = fdt_path_offset(dtbo, "/fragment@0");
-	ov = fdt_subnode_offset(dtbo, frag, "__overlay__");
-	CHECK(fdt_subnode_offset(dtbo, ov, "cpu-add") < 0);
-	CHECK(fdt_subnode_offset(dtbo, ov, "memory-add") >= 0);
-	CHECK_EQ(o.preserved.count, 0);
-	free(dtbo);
+	CHECK_EQ(dump_pending_read(pending, &memory, &reap), 0);
+	CHECK_EQ(memory.count, o.takeable.memory.count);
+	CHECK_EQ(rangeset_total(&memory), rangeset_total(&o.takeable.memory));
+	CHECK_EQ(reap.count, o.adoptable.count);
+	CHECK_EQ(rangeset_total(&reap), rangeset_total(&o.adoptable));
+	rangeset_free(&memory);
+	rangeset_free(&reap);
+	unlink(pending);
 	ops_free(&o);
 }
 
-static void failed_dump_keeps_the_memory_unclaimed(void)
+static void a_record_that_cannot_be_written_costs_the_dump_not_the_memory(void)
 {
 	struct ops o;
 	struct ops_env bad;
+	void *dtbo;
+	size_t len;
+	int frag, ov;
 
 	setup_env(dumpfile);
 	bad = env;
-	bad.mem_path = "/nonexistent/mem";
+	bad.dump_pending_path = "/nonexistent/dump-pending";
 	CHECK_EQ(ops_init(&o, &bad), 0);
 	CHECK_EQ(ops_adopt(&o), 0);
-	CHECK_EQ(o.preserved.count, 3);
-	CHECK(ops_preserve(&o) < 0);
-	CHECK_EQ(o.preserved.count, 3);
+	dtbo = read_blob("overlays/new", &len);
+	frag = fdt_path_offset(dtbo, "/fragment@0");
+	ov = fdt_subnode_offset(dtbo, frag, "__overlay__");
+	CHECK(fdt_subnode_offset(dtbo, ov, "memory-add") >= 0);
+	free(dtbo);
 	ops_free(&o);
 }
 
@@ -771,11 +748,11 @@ TEST_MAIN({
 	snprintf(devtree, sizeof(devtree), "%s/device-tree", root);
 	snprintf(sysfs, sizeof(sysfs), "%s/multikernel", root);
 	snprintf(iomem, sizeof(iomem), "%s/iomem", root);
-	snprintf(mem, sizeof(mem), "%s/mem", root);
 	snprintf(dumpfile, sizeof(dumpfile), "%s/dump", root);
 	snprintf(blocksize, sizeof(blocksize), "%s/block_size_bytes", root);
 	snprintf(poolclaim, sizeof(poolclaim), "%s/pool-memory", root);
 	snprintf(cmdline, sizeof(cmdline), "%s/cmdline", root);
+	snprintf(pending, sizeof(pending), "%s/dump-pending", root);
 	snprintf(pci, sizeof(pci), "%s/pci", root);
 	populate();
 	RUN(init_reads_identity_and_host_tree);
@@ -786,8 +763,8 @@ TEST_MAIN({
 	RUN(adopt_without_dump_takes_everything);
 	RUN(daxfs_regions_stay_out_of_the_adopted_memory);
 	RUN(the_next_pool_is_kept_out_of_the_adopted_memory);
-	RUN(adopt_with_dump_keeps_memory_until_reaped);
-	RUN(failed_dump_keeps_the_memory_unclaimed);
+	RUN(adopt_with_dump_leaves_the_memory_for_kmorph_dump);
+	RUN(a_record_that_cannot_be_written_costs_the_dump_not_the_memory);
 	RUN(adopt_devices_takes_every_function_it_lacks_but_bridges);
 	RUN(a_device_that_fails_does_not_stop_the_others);
 	RUN(a_takeover_reports_the_devices_it_did_without);
