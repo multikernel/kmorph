@@ -89,8 +89,35 @@ static void sys_idle(void)
 }
 
 const struct standby_env standby_default_env = {
-	sys_mount, sys_mkdir, sys_copy, sys_write, sys_fork, sys_exec, sys_link_up, sys_idle,
+	"/proc/self/mountinfo", sys_mount, sys_mkdir, sys_copy, sys_write, sys_fork, sys_exec,
+	sys_link_up, sys_idle,
 };
+
+/*
+ * pivot_root needs a mount below the one it replaces. Older kernels have
+ * none below the initramfs, which mountinfo shows as its own parent.
+ */
+static int check_pivot(const struct standby_env *env)
+{
+	char *text, *line, *save;
+	int ret = file_read_string(env->mountinfo_path, &text);
+
+	if (ret)
+		return ret;
+	ret = -ENOENT;
+	for (line = strtok_r(text, "\n", &save); line; line = strtok_r(NULL, "\n", &save)) {
+		char target[8];
+		int id, parent;
+
+		if (sscanf(line, "%d %d %*s %*s %7s", &id, &parent, target) == 3 &&
+		    !strcmp(target, "/")) {
+			ret = id == parent ? -EOPNOTSUPP : 0;
+			break;
+		}
+	}
+	free(text);
+	return ret;
+}
 
 /* Without a link standby services still bind the machine's addresses, to serve from the takeover. */
 static void allow_nonlocal_bind(const struct standby_env *env)
@@ -105,6 +132,13 @@ static void allow_nonlocal_bind(const struct standby_env *env)
 int standby_enter(const struct standby_env *env, const char *config_path)
 {
 	int ret, pid;
+
+	ret = check_pivot(env);
+	if (ret) {
+		log_err("standby: this kernel cannot leave the initramfs at the takeover: %s",
+			strerror(-ret));
+		return ret;
+	}
 
 	ret = env->mkdir(STANDBY_RUN);
 	if (!ret)

@@ -1,6 +1,9 @@
 #include <sys/mount.h>
 
+#include <unistd.h>
+
 #include "test.h"
+#include "kmorph/file.h"
 #include "standby.h"
 
 static char trace[2048];
@@ -42,13 +45,22 @@ static void fake_idle(void) { note("idle%s%s;", "", ""); }
 static int link_result;
 static int fake_link_up(void) { note("link_up%s%s;", "", ""); return link_result; }
 
+static char mountinfo_path[] = "/tmp/kmorph-test-standby-mountinfo-XXXXXX";
+
 static const struct standby_env env = {
-	fake_mount, fake_mkdir, fake_copy, fake_write, fake_fork, fake_exec, fake_link_up,
+	mountinfo_path, fake_mount, fake_mkdir, fake_copy, fake_write, fake_fork, fake_exec, fake_link_up,
 	fake_idle,
 };
 
+static void put_mountinfo(const char *text)
+{
+	CHECK_EQ(file_write(mountinfo_path, text, strlen(text)), 0);
+}
+
 static void run(const char *fail, int err)
 {
+	put_mountinfo("2 1 0:3 / / rw - rootfs rootfs rw\n"
+		      "23 2 0:21 / /proc rw - proc proc rw\n");
 	trace[0] = '\0';
 	fail_at = fail;
 	fail_err = err;
@@ -112,6 +124,15 @@ static void a_root_that_cannot_serve_starts_nothing(void)
 	nothing_starts_when("read-only /;");
 }
 
+static void a_kernel_that_cannot_pivot_from_the_initramfs_starts_nothing(void)
+{
+	run(NULL, 0);
+	put_mountinfo("1 1 0:2 / / rw - rootfs rootfs rw\n"
+		      "20 1 0:19 / /proc rw - proc proc rw\n");
+	CHECK_EQ(standby_enter(&env, "/etc/kmorph/kmorph.conf"), -EOPNOTSUPP);
+	CHECK_STREQ(trace, "");
+}
+
 static void an_image_without_a_network_identity_still_switches(void)
 {
 	run("copy /etc/kmorph/network /run/kmorph/network;", -ENOENT);
@@ -120,10 +141,13 @@ static void an_image_without_a_network_identity_still_switches(void)
 }
 
 TEST_MAIN({
+	CHECK(mkstemp(mountinfo_path) >= 0);
 	RUN(the_root_is_read_only_before_its_init_runs);
 	RUN(services_on_a_live_link_bind_only_their_own_addresses);
 	RUN(the_child_goes_on_as_kmorphd);
 	RUN(without_a_fork_kmorphd_stays_init_in_the_image);
 	RUN(a_root_that_cannot_serve_starts_nothing);
+	RUN(a_kernel_that_cannot_pivot_from_the_initramfs_starts_nothing);
 	RUN(an_image_without_a_network_identity_still_switches);
+	unlink(mountinfo_path);
 })

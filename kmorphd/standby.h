@@ -13,6 +13,7 @@
 #define STANDBY_NETWORK	STANDBY_RUN "/network"
 
 struct standby_env {
+	const char *mountinfo_path;
 	int (*mount)(const char *src, const char *target, const char *type,
 		     unsigned long flags, const char *data);
 	int (*mkdir)(const char *path);
@@ -32,7 +33,8 @@ extern const struct standby_env standby_default_env;
  * Makes the initramfs read-only but for /run and /tmp, and forks: PID 1
  * executes the image's init, the child returns 0 to go on as kmorphd,
  * reading STANDBY_CONFIG. 1 when the fork failed and the caller stays
- * init in the image; -errno when the image cannot serve as the root.
+ * init in the image; -errno when the image cannot serve as the root,
+ * -EOPNOTSUPP when this kernel could not pivot away from it.
  */
 int standby_enter(const struct standby_env *env, const char *config_path);
 
