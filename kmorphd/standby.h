@@ -2,25 +2,21 @@
 #define KMORPHD_STANDBY_H
 
 /*
- * A standby image carries a root filesystem the successor runs before
- * the takeover, so that chosen services are already up when it happens.
+ * A standby image is a root filesystem the successor runs from its
+ * initramfs before the takeover, so that chosen services are already up
+ * when it happens.
  */
-#define STANDBY_IMAGE	"/standby.erofs"
-#define STANDBY_ROOT	"/standby"
-/* Under /run, which moves into the root with them */
-#define STANDBY_LAYERS	"/run/kmorph/root"
+#define STANDBY_MARK	"/standby-root"
+#define STANDBY_RUN	"/run/kmorph"
 #define STANDBY_INIT	"/sbin/init"
-#define STANDBY_CONFIG	"/run/kmorph/kmorph.conf"
-#define STANDBY_NETWORK	"/run/kmorph/network"
+#define STANDBY_CONFIG	STANDBY_RUN "/kmorph.conf"
+#define STANDBY_NETWORK	STANDBY_RUN "/network"
 
 struct standby_env {
 	int (*mount)(const char *src, const char *target, const char *type,
 		     unsigned long flags, const char *data);
-	int (*umount)(const char *target);
 	int (*mkdir)(const char *path);
 	int (*copy)(const char *from, const char *to);
-	int (*chdir)(const char *path);
-	int (*chroot)(const char *path);
 	int (*write)(const char *path, const char *text);
 	int (*fork)(void);
 	int (*exec)(const char *path);
@@ -33,11 +29,10 @@ struct standby_env {
 extern const struct standby_env standby_default_env;
 
 /*
- * Mounts the image under a writable layer, moves the pseudo filesystems
- * into it, makes it the root and forks: PID 1 executes the image's init,
- * the child returns 0 to go on as kmorphd, reading STANDBY_CONFIG. 1
- * when the fork failed and the caller stays init in the image; -errno
- * with everything put back when the image did not become the root.
+ * Makes the initramfs read-only but for /run and /tmp, and forks: PID 1
+ * executes the image's init, the child returns 0 to go on as kmorphd,
+ * reading STANDBY_CONFIG. 1 when the fork failed and the caller stays
+ * init in the image; -errno when the image cannot serve as the root.
  */
 int standby_enter(const struct standby_env *env, const char *config_path);
 

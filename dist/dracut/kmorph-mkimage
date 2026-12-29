@@ -48,6 +48,7 @@ esac
 stamp() {
 	echo "kernel=$version"
 	echo "standby=$standby"
+	[ -z "$standby" ] || echo "standby image format=initramfs"
 	echo "standby_files=$(conf_key standby_files)"
 	echo "modules=$(conf_key modules)"
 	echo "transport=$transport"
@@ -151,9 +152,8 @@ mount_namespaced() {
 build_standby() {
 	local tmp staging files unit f kopt
 
-	command -v mkfs.erofs >/dev/null || { warn "mkfs.erofs not found (erofs-utils)"; return 1; }
 	command -v dracut >/dev/null || { warn "the standby image needs dracut"; return 1; }
-	# The image's first stage has no libc.
+	# It keeps running once the image's files are gone.
 	if ldd "$KMORPHD" >/dev/null 2>&1; then
 		warn "$KMORPHD is not a static executable"
 		return 1
@@ -213,16 +213,16 @@ build_standby() {
 			"$staging/etc/systemd/system/kmorph-standby.target.wants/$unit"
 	done
 
-	mkdir "$tmp/initrd"
-	# -d0 silences the messages but not the progress lines of a newer mkfs.erofs
-	mkfs.erofs -d0 -zlz4hc "$tmp/initrd/standby.erofs" "$staging" >/dev/null || return 1
-	cp "$KMORPHD" "$tmp/initrd/init"
-	(cd "$tmp/initrd" && printf '%s\n' init standby.erofs | cpio -o -H newc --quiet) > "$IMAGE.tmp" ||
-		return 1
+	# The root is read-only once it runs, so what gets mounted on must be there.
+	mkdir -p "$staging/tmp" "$staging/sysroot"
+	: > "$staging/standby-root"
+	cp --remove-destination "$KMORPHD" "$staging/init"
+	(set -o pipefail; cd "$staging" && find . -print0 | cpio -0o -H newc --quiet | gzip) \
+		> "$IMAGE.tmp" || return 1
 	mv "$IMAGE.tmp" "$IMAGE"
 	grep -v '^/var/' "$files" > "$MANIFEST"
 	stamp > "$STAMP"
-	echo "kmorph-mkimage: standby image $IMAGE ($(du -h "$tmp/initrd/standby.erofs" | cut -f1) root) for: $standby"
+	echo "kmorph-mkimage: standby image $IMAGE ($(du -sh "$staging" | cut -f1) root) for: $standby"
 }
 
 build_distro() {

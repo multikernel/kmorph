@@ -40,7 +40,6 @@ until [ -e "$dev" ]; do
 done
 
 opts="$mode${flags:+,$flags}"
-mkdir -p /sysroot
 if ! mount ${fstype:+-t "$fstype"} -o "$opts" "$dev" /sysroot; then
 	command -v e2fsck >/dev/null && e2fsck -p "$dev"
 	mount ${fstype:+-t "$fstype"} -o "$opts" "$dev" /sysroot ||
@@ -51,7 +50,7 @@ log "mounted $dev on /sysroot"
 # pivot_root refuses a shared parent mount; systemd makes everything shared.
 mount -n --make-rprivate /
 moved=
-for fs in /proc /sys /dev /run; do
+for fs in /proc /sys /dev /run /tmp; do
 	if ! err=$(mount -n --move "$fs" "/sysroot$fs" 2>&1); then
 		for back in $moved; do
 			mount -n --move "/sysroot$back" "$back"
@@ -65,7 +64,17 @@ cd /sysroot || die "cannot enter /sysroot"
 pivot_root . ".$OLD" || die "pivot_root failed"
 cd /
 mount -n --make-rshared /
+# kmorphd still runs from the initramfs and keeps it mounted, so only
+# deleting its files gives their memory back.
+if grep -q "^[^ ]* $OLD rootfs " /proc/self/mounts &&
+   mount -n -o remount,bind,rw "$OLD"; then
+	find "$OLD" -xdev -mindepth 1 -delete 2>/dev/null
+else
+	log "the standby root stays in memory"
+fi
 umount -l "$OLD"
+# Its size was half of the memory the successor had while armed.
+mount -n -o remount,nosuid,nodev,size=50% tmpfs /tmp
 log "every process now runs on $dev"
 
 # What lives in a kept DAXFS is down until this, and systemd takes its

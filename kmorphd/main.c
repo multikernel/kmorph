@@ -14,6 +14,7 @@
 #include <string.h>
 #include <sys/epoll.h>
 #include <sys/prctl.h>
+#include <sys/reboot.h>
 #include <sys/signalfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -631,10 +632,15 @@ int main(int argc, char **argv)
 	log_open_kmsg("/dev/kmsg");
 	if (ret)
 		log_warn("init: some filesystems did not mount: %s", strerror(-ret));
-	if (d.init && access(STANDBY_IMAGE, F_OK) == 0) {
+	if (d.init && access(STANDBY_MARK, F_OK) == 0) {
 		ret = standby_enter(&standby_default_env, config_path);
-		if (ret >= 0)
-			config_path = STANDBY_CONFIG;
+		if (ret < 0) {
+			/* Never armed, so that kmorph arm fails instead of the takeover */
+			log_err("standby: powering off");
+			reboot(RB_POWER_OFF);
+			return 1;
+		}
+		config_path = STANDBY_CONFIG;
 		if (ret == 0) {
 			/* It runs as the image's /init, which is what ps would call it */
 			prctl(PR_SET_NAME, "kmorphd");
