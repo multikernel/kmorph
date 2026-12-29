@@ -11,7 +11,7 @@
 
 /* Clear of the few phandles the kernel gives out in a boot tree */
 #define ITS_PHANDLE(i) (0x6d6b0100 + (uint32_t)(i))
-#define SMMU_PHANDLE(i) (0x6d6b0200 + (uint32_t)(i))
+#define UNIT_PHANDLE(i) (0x6d6b0200 + (uint32_t)(i))
 #define MAX_UNITS 0x100
 /* Every AMD IOMMU has these registers; the driver finds out about more */
 #define AMD_UNIT_SIZE 0x4000
@@ -77,7 +77,7 @@ void iommu_desc_free(struct iommu_desc *d)
 		free(d->domains[i].msi.r);
 	}
 	free(d->domains);
-	free(d->smmus.u);
+	free(d->units.u);
 	free(d->itses.u);
 	free(d->amd.ivrs);
 	memset(d, 0, sizeof(*d));
@@ -87,12 +87,22 @@ bool iommu_desc_use(struct iommu_desc *d, uint64_t base)
 {
 	size_t i;
 
-	for (i = 0; i < d->smmus.count; i++) {
-		if (d->smmus.u[i].base == base) {
-			d->smmus.u[i].in_use = true;
+	for (i = 0; i < d->units.count; i++) {
+		if (d->units.u[i].base == base) {
+			d->units.u[i].in_use = true;
 			return true;
 		}
 	}
+	return false;
+}
+
+bool iommu_desc_has_vtd(const struct iommu_desc *d)
+{
+	size_t i;
+
+	for (i = 0; i < d->units.count; i++)
+		if (d->units.u[i].kind == IOMMU_VTD)
+			return true;
 	return false;
 }
 
@@ -107,13 +117,14 @@ static int emit_flag(void *fdt, const char *name, bool set)
 	return set ? fdt_property(fdt, name, NULL, 0) : 0;
 }
 
-static int emit_smmu(void *fdt, const struct iommu_unit *u, uint32_t phandle)
+static int emit_unit(void *fdt, const struct iommu_unit *u, uint32_t phandle)
 {
 	char node[32];
 
 	snprintf(node, sizeof(node), "iommu@%llx", (unsigned long long)u->base);
 	TRY(fdt_begin_node(fdt, node));
-	TRY(fdt_property_string(fdt, "compatible", "arm,smmu-v3"));
+	TRY(fdt_property_string(fdt, "compatible",
+				u->kind == IOMMU_VTD ? VTD_COMPATIBLE : SMMU_V3_COMPATIBLE));
 	TRY(fdtutil_prop_reg(fdt, u->base, u->size));
 	TRY(fdt_property_u32(fdt, "#iommu-cells", 1));
 	TRY(emit_flag(fdt, "dma-coherent", u->coherent));
@@ -184,9 +195,9 @@ int iommu_desc_emit(void *fdt, const struct iommu_desc *d)
 
 	if (d->amd.in_use)
 		TRY(emit_amd(fdt, &d->amd));
-	for (i = 0; i < d->smmus.count; i++)
-		if (d->smmus.u[i].in_use)
-			TRY(emit_smmu(fdt, &d->smmus.u[i], SMMU_PHANDLE(i)));
+	for (i = 0; i < d->units.count; i++)
+		if (d->units.u[i].in_use)
+			TRY(emit_unit(fdt, &d->units.u[i], UNIT_PHANDLE(i)));
 	for (i = 0; i < d->itses.count; i++)
 		TRY(emit_its(fdt, &d->itses.u[i], ITS_PHANDLE(i)));
 	for (i = 0; i < d->domain_count; i++) {
@@ -196,7 +207,7 @@ int iommu_desc_emit(void *fdt, const struct iommu_desc *d)
 		snprintf(node, sizeof(node), "pci@%x", p->nr);
 		TRY(fdt_begin_node(fdt, node));
 		TRY(fdt_property_u32(fdt, "linux,pci-domain", p->nr));
-		TRY(emit_map(fdt, "iommu-map", &p->iommu, &d->smmus, SMMU_PHANDLE(0)));
+		TRY(emit_map(fdt, "iommu-map", &p->iommu, &d->units, UNIT_PHANDLE(0)));
 		TRY(emit_map(fdt, "msi-map", &p->msi, &d->itses, ITS_PHANDLE(0)));
 		TRY(fdt_end_node(fdt));
 	}

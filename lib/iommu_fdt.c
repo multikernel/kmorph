@@ -85,7 +85,10 @@ static bool is_coherent(const void *fdt, int node)
 
 static int add_unit(const void *fdt, int node, struct iommu_units *units, size_t *index)
 {
+	bool vtd = !fdt_node_check_compatible(fdt, node, VTD_COMPATIBLE);
 	struct iommu_unit u = {
+		.kind = vtd ? IOMMU_VTD : IOMMU_SMMU_V3,
+		.in_use = vtd,
 		.coherent = is_coherent(fdt, node),
 		.broken_prefetch = fdt_getprop(fdt, node, "hisilicon,broken-prefetch-cmd", NULL),
 		.broken_page1 = fdt_getprop(fdt, node, "cavium,cn9900-broken-page1-regspace",
@@ -180,7 +183,9 @@ static int read_pci(const void *fdt, int node, struct iommu_desc *d, bool *unnum
 	p = iommu_desc_domain(d, nr ? fdt32_to_cpu(*nr) : 0);
 	if (!p)
 		return -ENOMEM;
-	ret = read_map(fdt, node, "iommu-map", "arm,smmu-v3", &d->smmus, &p->iommu);
+	ret = read_map(fdt, node, "iommu-map", SMMU_V3_COMPATIBLE, &d->units, &p->iommu);
+	if (!ret)
+		ret = read_map(fdt, node, "iommu-map", VTD_COMPATIBLE, &d->units, &p->iommu);
 	if (!ret && fdt_getprop(fdt, node, "msi-map", NULL))
 		ret = read_map(fdt, node, "msi-map", "arm,gic-v3-its", &d->itses, &p->msi);
 	else if (!ret)

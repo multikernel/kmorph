@@ -195,7 +195,7 @@ static int add_smmu_range(const unsigned char *node, const struct mapping *m,
 		.broken_page1 = model == MODEL_CAVIUM_CN99XX,
 	};
 	size_t unit;
-	int ret = iommu_unit_index(&d->smmus, &smmu, &unit);
+	int ret = iommu_unit_index(&d->units, &smmu, &unit);
 
 	return ret ? ret : id_map_add(&p->iommu, m->in, m->out, m->count, unit);
 }

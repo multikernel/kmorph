@@ -73,6 +73,7 @@ const struct arm_hooks arm_default_hooks = {
 	.block_size_path = MEMORY_BLOCK_SIZE_PATH,
 	.madt_path = MADT_PATH,
 	.iort_path = IORT_PATH,
+	.dmar_path = DMAR_PATH,
 	.ivrs_path = IVRS_PATH,
 	.fdt_path = FDT_PATH,
 	.iomem_path = IOMEM_PATH,
@@ -136,12 +137,13 @@ static int check_pool_fits(const struct pool_view *pool, const struct kmorph_con
 }
 
 #define SMMU_V3_PREFIX "smmu3."
+#define VTD_PREFIX "dmar"
 #define AMD_VI_PREFIX "ivhd"
 
 /* As the drivers of the IOMMUs a multikernel kernel can take over name them in sysfs */
 static bool iommu_takeable(const char *name)
 {
-	static const char *const prefixes[] = { SMMU_V3_PREFIX, "dmar", AMD_VI_PREFIX };
+	static const char *const prefixes[] = { SMMU_V3_PREFIX, VTD_PREFIX, AMD_VI_PREFIX };
 	size_t i;
 
 	for (i = 0; i < sizeof(prefixes) / sizeof(*prefixes); i++)
@@ -156,6 +158,8 @@ static bool use_iommu(struct iommu_desc *d, const char *name)
 	/* The kernel names an SMMU by its address */
 	if (!strncmp(name, SMMU_V3_PREFIX, strlen(SMMU_V3_PREFIX)))
 		return iommu_desc_use(d, strtoull(name + strlen(SMMU_V3_PREFIX), NULL, 16));
+	if (!strncmp(name, VTD_PREFIX, strlen(VTD_PREFIX)))
+		return iommu_desc_has_vtd(d);
 	if (!strncmp(name, AMD_VI_PREFIX, strlen(AMD_VI_PREFIX)))
 		return iommu_desc_use_amd(d);
 	return true;
@@ -175,7 +179,14 @@ static int read_iommus(const struct arm_hooks *h, struct iommu_desc *d)
 			acpi ? h->iort_path : h->fdt_path, strerror(-ret));
 		return ret;
 	}
-	ret = acpi ? iommu_read_ivrs(h->ivrs_path, d) : 0;
+	if (!acpi)
+		return 0;
+	ret = iommu_read_dmar(h->dmar_path, h->pci_root, d);
+	if (ret) {
+		log_err("cannot tell the IOMMUs from %s: %s", h->dmar_path, strerror(-ret));
+		return ret;
+	}
+	ret = iommu_read_ivrs(h->ivrs_path, d);
 	if (ret)
 		log_err("cannot read %s: %s", h->ivrs_path, strerror(-ret));
 	return ret;

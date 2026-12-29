@@ -14,7 +14,6 @@
 
 #define HOST_TREE_REL "chosen/multikernel,host-tree"
 #define RESERVED_PROPERTY "chosen/multikernel,reserved-memory"
-#define IOMMUS_REL "chosen/multikernel,iommus"
 
 static void prop_path(char *buf, size_t len, const char *root, const char *rel)
 {
@@ -127,7 +126,7 @@ static int iommu_node_filter(const struct dirent *d)
 	return !strncmp(d->d_name, "iommu@", 6);
 }
 
-static int read_iommus_in(const char *root, const char *rel, struct rangelist *out)
+int devtree_read_iommus(const char *root, struct rangelist *out)
 {
 	char dir[PATH_MAX], path[PATH_MAX + NAME_MAX + 8];
 	struct dirent **nodes;
@@ -135,7 +134,7 @@ static int read_iommus_in(const char *root, const char *rel, struct rangelist *o
 	size_t len;
 	int n, i, ret = 0;
 
-	prop_path(dir, sizeof(dir), root, rel);
+	prop_path(dir, sizeof(dir), root, HOST_TREE_REL);
 	n = scandir(dir, &nodes, iommu_node_filter, alphasort);
 	if (n < 0)
 		return errno == ENOENT ? 0 : -errno;
@@ -149,16 +148,6 @@ static int read_iommus_in(const char *root, const char *rel, struct rangelist *o
 		free(reg);
 	}
 	free(nodes);
-	return ret;
-}
-
-/* The host's kernel describes those of Intel, its kmorph the others in the host tree */
-int devtree_read_iommus(const char *root, struct rangelist *out)
-{
-	int ret = read_iommus_in(root, IOMMUS_REL, out);
-
-	if (!ret)
-		ret = read_iommus_in(root, HOST_TREE_REL, out);
 	if (ret)
 		rangelist_free(out);
 	return ret;

@@ -591,14 +591,12 @@ static void without_reset_drivers_bind_as_devices_join(void)
 	put_rel(pci, "drivers_autoprobe", "1", 1);
 }
 
-#define HOST_IOMMUS "chosen/multikernel,iommus"
-#define HOST_IOMMU HOST_IOMMUS "/iommu@fed90000"
+#define HOST_IOMMU "chosen/multikernel,host-tree/iommu@fed90000"
 
 static void put_host_iommu(uint64_t base)
 {
 	fdt64_t reg[2] = { cpu_to_fdt64(base), cpu_to_fdt64(0x1000) };
 
-	mkdir_rel(devtree, HOST_IOMMUS);
 	mkdir_rel(devtree, HOST_IOMMU);
 	put_rel(devtree, HOST_IOMMU "/reg", reg, sizeof(reg));
 }
@@ -607,7 +605,6 @@ static void remove_host_iommu(void)
 {
 	remove_rel(devtree, HOST_IOMMU "/reg");
 	remove_rel(devtree, HOST_IOMMU);
-	remove_rel(devtree, HOST_IOMMUS);
 }
 
 static void check_last_iommu_add(uint64_t base)

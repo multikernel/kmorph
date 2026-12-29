@@ -16,7 +16,7 @@
 #include "arm.h"
 
 static char sysfs[] = "/tmp/kmorph-test-arm-XXXXXX";
-static char iort_path[600], ivrs_path[600], fdt_path[600];
+static char iort_path[600], dmar_path[600], ivrs_path[600], fdt_path[600];
 static char pci_root[600], block_size[600], madt_path[600], iomem_path[600], dt_cpus[600];
 static char vmcoreinfo_path[600], cpu_root[600], kcore_path[600];
 static char image_path[600], login_path[600], class_root[600], usb_root[600];
@@ -142,6 +142,7 @@ static const struct arm_hooks hooks = {
 	.block_size_path = block_size,
 	.madt_path = madt_path,
 	.iort_path = iort_path,
+	.dmar_path = dmar_path,
 	.ivrs_path = ivrs_path,
 	.fdt_path = fdt_path,
 	.iomem_path = iomem_path,
@@ -1375,9 +1376,28 @@ static void arm_refuses_an_smmu_the_firmware_does_not_describe(void)
 	unlink(iort_path);
 }
 
-static void arm_accepts_an_iommu_the_kernel_describes(void)
+static void arm_describes_the_vtd_units_of_an_intel_machine(void)
 {
+	struct acpi_table t;
+	void *dtbo;
+	size_t len;
+	int ht, pci, n;
+
+	acpi_begin(&t, "DMAR", 48);
+	dmar_unit(&t, 1, 0, 0, 0xfed90000);
+	CHECK_EQ(file_write(dmar_path, t.b, t.len), 0);
 	CHECK_EQ(arm_behind("", "dmar0", "DMA-FQ\n"), 0);
+	unlink(dmar_path);
+	dtbo = read_blob("overlays/new", &len);
+	ht = chosen_host_tree(dtbo);
+	CHECK(fdt_subnode_offset(dtbo, ht, "iommu@fed90000") >= 0);
+	pci = fdt_subnode_offset(dtbo, ht, "pci@0");
+	CHECK(pci >= 0);
+	CHECK(fdt_getprop(dtbo, pci, "iommu-map", &n) && n >= 16);
+	free(dtbo);
+
+	CHECK_EQ(arm_behind("", "dmar0", "DMA-FQ\n"), -ENOENT);
+	CHECK_STREQ(calls.seq, "");
 }
 
 static void arm_passes_on_the_ivrs_of_an_amd_machine(void)
@@ -1757,6 +1777,7 @@ TEST_MAIN({
 	snprintf(block_size, sizeof(block_size), "%s/block_size_bytes", sysfs);
 	snprintf(madt_path, sizeof(madt_path), "%s/APIC", sysfs);
 	snprintf(iort_path, sizeof(iort_path), "%s/IORT", sysfs);
+	snprintf(dmar_path, sizeof(dmar_path), "%s/DMAR", sysfs);
 	snprintf(ivrs_path, sizeof(ivrs_path), "%s/IVRS", sysfs);
 	snprintf(fdt_path, sizeof(fdt_path), "%s/fdt", sysfs);
 	snprintf(iomem_path, sizeof(iomem_path), "%s/iomem", sysfs);
@@ -1812,7 +1833,7 @@ TEST_MAIN({
 	RUN(arm_refuses_an_iommu_no_successor_can_take_over);
 	RUN(arm_describes_the_smmu_in_the_host_tree);
 	RUN(arm_refuses_an_smmu_the_firmware_does_not_describe);
-	RUN(arm_accepts_an_iommu_the_kernel_describes);
+	RUN(arm_describes_the_vtd_units_of_an_intel_machine);
 	RUN(arm_passes_on_the_ivrs_of_an_amd_machine);
 	RUN(a_passthrough_iommu_matters_only_to_a_lent_device);
 	RUN(missing_pool_devices_are_added_by_overlay);
