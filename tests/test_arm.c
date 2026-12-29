@@ -126,8 +126,9 @@ static int fake_start(int fd) { record('E'); calls.started_fd = fd; return 0; }
 static int fake_halt(int mk_id) { record('H'); calls.halt_id = mk_id; return 0; }
 static int fake_unload(int mk_id) { record('U'); calls.unloaded_id = mk_id; return 0; }
 
-static int fake_load_image(void **image, size_t *len)
+static int fake_load_image(const char *kernel, void **image, size_t *len)
 {
+	(void)kernel;
 	return file_read(image_path, image, len);
 }
 

@@ -148,7 +148,9 @@ The successor boots the distro's own initramfs with kmorphd inside, kept at
 arm` builds it with dracut or mkinitramfs, whichever the host has, when it
 is missing or stale, that is when it was built for another kernel or other
 `modules`, `standby`, `standby_files` or `network_root`, or when kmorphd or
-another file it was built from has changed since. A vsock transport that is
+another file it was built from has changed since. The modules come from
+`/lib/modules/<version>`, with the version read from the kernel image, whatever
+the file is called. A vsock transport that is
 a module of the successor's kernel goes into the image on its own. The config is appended at every arm, so
 changing it never leaves the image stale.
 

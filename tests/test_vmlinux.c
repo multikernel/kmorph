@@ -166,6 +166,53 @@ static void open_returns_arm64_images_as_they_are(void)
 	close(fd);
 }
 
+static int version_of(const void *image, size_t len, char **version)
+{
+	char path[256];
+
+	snprintf(path, sizeof(path), "%s/versioned", dir);
+	CHECK_EQ(file_write(path, image, len), 0);
+	return vmlinux_version(path, version);
+}
+
+static void version_of_a_bzimage_comes_from_its_header(void)
+{
+	static const char v[] = "7.0.0-mk7+ (me@host) #3 SMP Tue Dec 29";
+	unsigned char img[4096];
+	size_t len = fake_bzimage(img, "\x1f\x8b" "gzipdata", 10);
+	char *version;
+
+	CHECK(version_of(img, len, &version) < 0);
+	memcpy(img + 0x400, v, sizeof(v));
+	*(uint16_t *)(img + 0x20e) = 0x200;
+	CHECK_EQ(version_of(img, len, &version), 0);
+	CHECK_STREQ(version, v);
+	free(version);
+	*(uint16_t *)(img + 0x20e) = 0xf000;
+	CHECK(version_of(img, len, &version) < 0);
+}
+
+static void version_of_other_images_comes_from_their_banner(void)
+{
+	static const char text[] = "Linux version %s\0Linux version 6.1.0 (me@host) #1\n";
+	unsigned char elf[256], img[256] = { 0 };
+	size_t len = fake_elf(elf);
+	char *version;
+
+	CHECK(version_of(elf, len, &version) < 0);
+	memcpy(elf + len, text, sizeof(text));
+	CHECK_EQ(version_of(elf, len + sizeof(text), &version), 0);
+	CHECK_STREQ(version, "6.1.0 (me@host) #1");
+	free(version);
+
+	memcpy(img + 0x38, "ARM\x64", 4);
+	memcpy(img + 0x40, text, sizeof(text));
+	CHECK_EQ(version_of(img, sizeof(img), &version), 0);
+	CHECK_STREQ(version, "6.1.0 (me@host) #1");
+	free(version);
+	CHECK(version_of(text, sizeof(text), &version) < 0);
+}
+
 static void open_rejects_missing_or_bogus_images(void)
 {
 	char path[256];
@@ -188,5 +235,7 @@ TEST_MAIN({
 	RUN(open_extracts_gzipped_bzimage_into_memfd);
 	RUN(open_keeps_an_elf_larger_than_the_inspected_head);
 	RUN(open_returns_arm64_images_as_they_are);
+	RUN(version_of_a_bzimage_comes_from_its_header);
+	RUN(version_of_other_images_comes_from_their_banner);
 	RUN(open_rejects_missing_or_bogus_images);
 })

@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -8,10 +9,25 @@
 
 #include "kmorph/file.h"
 #include "kmorph/log.h"
+#include "kmorph/vmlinux.h"
 #include "image.h"
 
 /* Its exit status when the build failed and the image there was cannot serve either */
 #define MKIMAGE_UNUSABLE 2
+
+static int name_kernel(const char *kernel)
+{
+	char *version;
+	int ret = vmlinux_version(kernel, &version);
+
+	if (ret) {
+		log_err("cannot tell the version of kernel %s: %s", kernel, strerror(-ret));
+		return ret;
+	}
+	ret = setenv(KMORPH_KERNEL_VERSION_ENV, version, 1) ? -errno : 0;
+	free(version);
+	return ret;
+}
 
 /* Its exit status, or -errno when it could not run. */
 static int mkimage(const char *mode)
@@ -31,10 +47,13 @@ static int mkimage(const char *mode)
 	return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + WTERMSIG(status);
 }
 
-int image_load(void **image, size_t *len)
+int image_load(const char *kernel, void **image, size_t *len)
 {
-	int ret = mkimage("--if-stale");
+	int ret = name_kernel(kernel);
 
+	if (ret)
+		return ret;
+	ret = mkimage("--if-stale");
 	if (ret == MKIMAGE_UNUSABLE) {
 		log_err("kmorph-mkimage failed, and no image with the vsock transport was built before");
 		return -EIO;
@@ -61,16 +80,19 @@ int image_run(const struct kmorph_config *cfg)
 		log_info("initrd = %s is an image of its own; kmorph builds nothing", cfg->initrd);
 		return 0;
 	}
+	ret = name_kernel(cfg->kernel);
+	if (ret)
+		return ret;
 	ret = mkimage(NULL);
 	return ret <= 0 ? ret : -EIO;
 }
 
 /* kmorph-mkimage alone knows what an image was built from. */
-static void describe_built(FILE *out)
+static void describe_built(const char *kernel, FILE *out)
 {
 	char built[32], reason[256] = "";
 	struct stat st;
-	FILE *check;
+	FILE *check = NULL;
 	int status = -1;
 
 	if (stat(KMORPH_INITRD_PATH, &st) < 0) {
@@ -79,7 +101,8 @@ static void describe_built(FILE *out)
 	}
 	strftime(built, sizeof(built), "%Y-%m-%d %H:%M", localtime(&st.st_mtime));
 	fprintf(out, "%s built %s, ", KMORPH_INITRD_PATH, built);
-	check = popen(KMORPH_MKIMAGE " --check 2>/dev/null", "r");
+	if (!name_kernel(kernel))
+		check = popen(KMORPH_MKIMAGE " --check 2>/dev/null", "r");
 	if (check) {
 		if (!fgets(reason, sizeof(reason), check))
 			reason[0] = '\0';
@@ -109,5 +132,5 @@ void image_describe(const struct kmorph_config *cfg, FILE *out)
 		fprintf(out, ", ");
 	} else
 		fprintf(out, "image: distro, ");
-	describe_built(out);
+	describe_built(cfg->kernel, out);
 }

@@ -34,7 +34,7 @@ struct arm_hooks {
 	const char *cpu_root;		/* /sys/devices/system/cpu, for crash_notes */
 	const char *kcore_path;		/* /proc/kcore, for the direct-map base */
 	/* The image to load when initrd is unset; the caller frees it. */
-	int (*load_image)(void **image, size_t *len);
+	int (*load_image)(const char *kernel, void **image, size_t *len);
 	const char *class_root;		/* /sys/class, to resolve device names */
 	const char *cmdline_path;	/* /proc/cmdline, for the earlycon this kernel booted with */
 	const char *usb_root;		/* /sys/bus/usb/devices, for usbN names */

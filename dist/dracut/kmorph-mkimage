@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build the successor image with the distro's own initramfs tooling:
-# the host's initramfs for the given kernel version with kmorphd added,
+# the host's initramfs for the kernel KMORPH_KERNEL_VERSION names, which
+# kmorph reads from the kernel image, with kmorphd added,
 # at the path kmorph arm reads by default. The host's own boot
 # initramfs is left alone, as kdump leaves it: the dracut module is
 # added only here, and the initramfs-tools hook acts only when
@@ -24,17 +25,12 @@ conf_key() {
 
 mode=
 case "$1" in
---if-stale|--check) mode=$1; shift ;;
+--if-stale|--check) mode=$1 ;;
 esac
 
-version="$1"
-if [ -z "$version" ]; then
-	kernel=$(conf_key kernel)
-	case "$kernel" in
-	*/vmlinuz-*) version="${kernel##*/vmlinuz-}" ;;
-	esac
-fi
-[ -n "$version" ] || version=$(uname -r)
+# The release alone; the rest says who built the kernel and when.
+version="${KMORPH_KERNEL_VERSION%% *}"
+[ -n "$version" ] || { echo "kmorph-mkimage: run kmorph image instead" >&2; exit 1; }
 standby=$(conf_key standby)
 
 # Only a modular transport shows here. A kernel without the metadata may

@@ -16,6 +16,12 @@ int vmlinux_locate_payload(const void *image, size_t len, size_t *offset, size_t
 const char *vmlinux_decompressor(const void *payload, size_t len);
 size_t vmlinux_elf_size(const void *elf, size_t len);
 
+/*
+ * The version string the kernel was built with, to be freed: its release,
+ * which names its modules directory, a space, then who built it and when.
+ */
+int vmlinux_version(const char *path, char **version);
+
 /* Returns a readable fd positioned at 0, or -errno. */
 int vmlinux_open(const char *path);
 

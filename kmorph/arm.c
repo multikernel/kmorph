@@ -872,7 +872,7 @@ static int successor_initrd(const struct kmorph_config *cfg, const struct arm_ho
 		if (ret)
 			log_err("cannot read successor image %s: %s", cfg->initrd, strerror(-ret));
 	} else
-		ret = h->load_image(&image, &len);
+		ret = h->load_image(cfg->kernel, &image, &len);
 	if (ret)
 		return ret;
 	if (!arm_memory_fits(cfg->memory, len))
