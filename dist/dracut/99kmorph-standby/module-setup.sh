@@ -31,7 +31,8 @@ install() {
 	inst_simple "$moddir/kmorph-switch" /usr/lib/kmorph/kmorph-switch
 	# The disk's network manager finds the standby link as udev saw it here
 	inst_rules 85-kmorph.rules
-	for unit in kmorph-standby.target kmorph-switch.service kmorph-switch.path; do
+	for unit in kmorph-standby.target kmorph-switch.service kmorph-switch.path \
+		kmorph-standby-failed@.service; do
 		inst_simple "$moddir/$unit" "$systemdsystemunitdir/$unit"
 	done
 }

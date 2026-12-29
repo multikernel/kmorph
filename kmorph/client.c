@@ -47,7 +47,7 @@ out:
 
 int client_status(unsigned int cid, struct status_reply *reply)
 {
-	char line[128];
+	char line[STATUS_LINE_MAX];
 	int ret = client_request(cid, "status\n", STATUS_TIMEOUT_MS, line, sizeof(line));
 
 	return ret ? ret : request_parse_status(line, reply);

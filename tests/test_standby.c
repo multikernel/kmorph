@@ -140,6 +140,20 @@ static void an_image_without_a_network_identity_still_switches(void)
 	CHECK(strstr(trace, "exec /sbin/init;"));
 }
 
+static void failed_units_are_listed_once(void)
+{
+	char units[32];
+
+	put_mountinfo("web.service\nb.service\nweb.service\neb.service\n");
+	standby_failed_units(mountinfo_path, units, sizeof(units));
+	CHECK_STREQ(units, "web.service,b.service");
+	put_mountinfo("web.service\neb.service\n");
+	standby_failed_units(mountinfo_path, units, sizeof(units));
+	CHECK_STREQ(units, "web.service,eb.service");
+	standby_failed_units("/nonexistent", units, sizeof(units));
+	CHECK_STREQ(units, "");
+}
+
 TEST_MAIN({
 	CHECK(mkstemp(mountinfo_path) >= 0);
 	RUN(the_root_is_read_only_before_its_init_runs);
@@ -149,5 +163,6 @@ TEST_MAIN({
 	RUN(a_root_that_cannot_serve_starts_nothing);
 	RUN(a_kernel_that_cannot_pivot_from_the_initramfs_starts_nothing);
 	RUN(an_image_without_a_network_identity_still_switches);
+	RUN(failed_units_are_listed_once);
 	unlink(mountinfo_path);
 })

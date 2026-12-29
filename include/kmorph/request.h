@@ -22,7 +22,10 @@ struct status_reply {
 	char predecessor[16];
 	uint64_t last_probe_ms;
 	int last_error;
+	char failed_units[256];	/* comma separated; empty when none failed */
 };
+
+#define STATUS_LINE_MAX 512
 
 /* @len is the length of the payload after the line: 0 but for REQUEST_NETWORK */
 int request_parse(const char *line, enum request_kind *kind, size_t *len);

@@ -44,9 +44,10 @@ int request_format_network(size_t len, char *buf, size_t buflen)
 
 int request_format_status(const struct status_reply *r, char *buf, size_t len)
 {
-	int n = snprintf(buf, len, "ok %s predecessor=%s last_probe=%llums error=%d\n",
+	int n = snprintf(buf, len, "ok %s predecessor=%s last_probe=%llums error=%d%s%s\n",
 			 r->state, r->predecessor,
-			 (unsigned long long)r->last_probe_ms, r->last_error);
+			 (unsigned long long)r->last_probe_ms, r->last_error,
+			 *r->failed_units ? " failed_units=" : "", r->failed_units);
 
 	return n >= (int)len ? -ENOSPC : n;
 }
@@ -56,8 +57,8 @@ int request_parse_status(const char *line, struct status_reply *r)
 	unsigned long long ms;
 
 	memset(r, 0, sizeof(*r));
-	if (sscanf(line, "ok %15s predecessor=%15s last_probe=%llums error=%d",
-		   r->state, r->predecessor, &ms, &r->last_error) != 4)
+	if (sscanf(line, "ok %15s predecessor=%15s last_probe=%llums error=%d failed_units=%255s",
+		   r->state, r->predecessor, &ms, &r->last_error, r->failed_units) < 4)
 		return -EINVAL;
 	r->last_probe_ms = ms;
 	return 0;

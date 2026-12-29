@@ -42,6 +42,20 @@ static void status_reply_is_parsed_back(void)
 	CHECK(request_parse_status("err something\n", &r) < 0);
 }
 
+static void failed_units_reach_the_status_reader(void)
+{
+	struct status_reply sent = {
+		.state = "ARMED", .predecessor = "alive", .failed_units = "a.service,b.socket",
+	}, r;
+	char buf[STATUS_LINE_MAX];
+
+	CHECK(request_format_status(&sent, buf, sizeof(buf)) > 0);
+	CHECK_EQ(request_parse_status(buf, &r), 0);
+	CHECK_STREQ(r.failed_units, "a.service,b.socket");
+	CHECK_EQ(request_parse_status("ok ARMED predecessor=alive last_probe=1ms error=0\n", &r), 0);
+	CHECK_STREQ(r.failed_units, "");
+}
+
 static void handover_reply_round_trips(void)
 {
 	char buf[128], reason[64];
@@ -93,6 +107,7 @@ TEST_MAIN({
 	RUN(status_request_is_recognised);
 	RUN(status_reply_is_one_line);
 	RUN(status_reply_is_parsed_back);
+	RUN(failed_units_reach_the_status_reader);
 	RUN(handover_reply_round_trips);
 	RUN(network_request_carries_its_length);
 	RUN(network_reply_round_trips);

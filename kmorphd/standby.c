@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -187,4 +188,31 @@ int standby_enter(const struct standby_env *env, const char *config_path)
 		STANDBY_INIT, strerror(-ret));
 	env->idle();
 	return ret;
+}
+
+static bool is_listed(const char *list, const char *unit)
+{
+	size_t len = strlen(unit);
+	const char *at;
+
+	for (at = list; (at = strstr(at, unit)); at++)
+		if ((at == list || at[-1] == ',') && (at[len] == ',' || !at[len]))
+			return true;
+	return false;
+}
+
+void standby_failed_units(const char *path, char *buf, size_t len)
+{
+	char *text, *unit, *save;
+	size_t used = 0;
+
+	*buf = '\0';
+	if (file_read_string(path, &text))
+		return;
+	for (unit = strtok_r(text, "\n", &save); unit; unit = strtok_r(NULL, "\n", &save)) {
+		if (is_listed(buf, unit) || used + strlen(unit) + 2 > len)
+			continue;
+		used += snprintf(buf + used, len - used, "%s%s", used ? "," : "", unit);
+	}
+	free(text);
 }

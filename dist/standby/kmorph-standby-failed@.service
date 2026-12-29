@@ -1,0 +1,9 @@
+# Started by OnFailure= of the standby units: kmorphd passes what is
+# listed here on to kmorph status.
+[Unit]
+Description=Record that the standby unit %i failed
+DefaultDependencies=no
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'echo "%i" >> /run/kmorph/standby-failed'
