@@ -65,9 +65,9 @@ directly and needs no other tool.
 - On the predecessor: root, dracut or initramfs-tools for the successor
   image unless `initrd` names one, and `gzip`, `xz`, `zstd` or `lz4` if the
   kernel image is a compressed bzImage rather than an ELF vmlinux.
-- For [standby services](#standby-services): dracut and erofs-utils on the
-  predecessor, and a successor kernel with `CONFIG_EROFS_FS=y` and
-  `CONFIG_EROFS_FS_BACKED_BY_FILE=y`. For them to serve before the
+- For [standby services](#standby-services): dracut on the predecessor, and
+  a successor kernel based on Linux 7.0 or later, which can `pivot_root`
+  out of an initramfs, with `CONFIG_TMPFS=y`. For them to serve before the
   takeover, a predecessor kernel whose `mk_vnet` takes
   `IFLA_MK_VNET_LOWER` and `IFLA_MK_VNET_DRAIN`, with
   `CONFIG_INET_TCP_DIAG`, and a successor kernel with
@@ -369,36 +369,50 @@ standby = nginx.service
 dracut from the host's own files, holding systemd, each unit with its
 drop-ins and environment files, its programs and their libraries,
 everything the packages of the unit and its main program ship, `/etc`, and
-`standby_files`, packed as an EROFS image beside kmorphd.
+`standby_files`, packed as the successor's initramfs.
 
-kmorphd, as the successor's init, mounts the image under a writable layer
-in memory, makes it the root, brings up the
+kmorphd, as the successor's init, makes that root read-only, brings up the
 [standby link](#serving-before-the-takeover), and forks: PID 1 becomes the
 image's systemd, which brings up the standby services, and the child goes
 on probing the predecessor without a gap. The successor owns no disk and
 no NIC at this point, so a standby service must start without either: it
-binds its ports on the machine's addresses, and what it writes stays in
-memory. Without a link kmorphd allows `ip_nonlocal_bind` for that.
+binds its ports on the machine's addresses. Without a link kmorphd allows
+`ip_nonlocal_bind` for that.
+
+Until the takeover it can write only to `/run`, `/tmp` and the journal, all
+of which move onto the disk's root with it. A write anywhere else fails with
+"Read-only file system", rather than being lost at the takeover. A service
+that opens log, cache or state files elsewhere when it starts needs a
+drop-in that sends its logs to the journal and the rest to `/run`; `/etc` is
+in the image, drop-ins included. `kmorph status` names the standby units
+that failed while the successor is armed. They start again from the disk
+after the takeover, if the machine starts them at boot.
 
 At the takeover, a path unit on `/run/kmorph/taken-over` starts
 `kmorph-switch.service`, which mounts the root named by `root=` on the
 successor's command line, moves every process onto it with `pivot_root`,
-re-executes systemd from the disk and starts `default.target`. The disk's
+deletes the files of the image to free their memory, re-executes systemd
+from the disk and starts `default.target`. The disk's
 own units bring the rest of the machine up; the standby services were never
 stopped, and they are reloaded so they reopen their logs on the disk.
 
 Constraints:
 
-- A standby service must not write state that has to persist before the
-  takeover. kmorph cannot check that, and the service should not be one
-  that does.
+- A service that must be the only one to use its data, such as a database,
+  does not belong in `standby`: it runs in both kernels while the successor
+  is armed.
+- The files kept in DAXFS are not there before the takeover, see
+  [Files that outlive the kernel](#files-that-outlive-the-kernel).
 - A unit that runs in a mount namespace of its own (`PrivateTmp=`,
-  `ProtectSystem=` and the like) is not reached by `pivot_root`.
+  `ProtectSystem=` and the like) is not reached by `pivot_root`:
   the image build warns about it and `kmorph-switch` restarts it after the
   takeover, which costs it the warm start unless a drop-in relaxes its
   sandbox.
 - The root must be a plain partition or disk with `/usr` on it.
-- `memory` must hold the image and what the standby services use.
+- `memory` must hold the files of the image, which are not compressed there,
+  and what the standby services use. `kmorph image` prints their size.
+- The image carries no extended attributes, so a program that relies on file
+  capabilities has none until it runs from the disk.
 
 The image is a snapshot of the files it copied, which it records in
 `successor.img.files`; `kmorph arm` rebuilds it when one of them changes,
