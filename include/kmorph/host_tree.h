@@ -21,7 +21,7 @@
  *       memory@X { device_type = "memory"; reg = <base size>; } ...
  *       devices { pci_dddd_bb_ss_f { device-type = "pci"; pci-id;
  *                                   vendor-id; device-id; class-code; } ... }
- *       iommu@X, msi-controller@X, pci@N    on arm64, see iommu.h
+ *       iommu@X, msi-controller@X, pci@N    see iommu.h
  *       vmcore {                       optional: what a vmcore needs
  *           #address-cells = <2>; #size-cells = <2>;
  *           page-offset = <u64>;       beyond the memory itself

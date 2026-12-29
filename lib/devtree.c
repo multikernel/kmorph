@@ -152,7 +152,7 @@ static int read_iommus_in(const char *root, const char *rel, struct rangelist *o
 	return ret;
 }
 
-/* On x86 the host's kernel describes them, on arm64 its kmorph in the host tree */
+/* The host's kernel describes those of Intel, its kmorph the others in the host tree */
 int devtree_read_iommus(const char *root, struct rangelist *out)
 {
 	int ret = read_iommus_in(root, IOMMUS_REL, out);

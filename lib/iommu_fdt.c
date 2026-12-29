@@ -190,6 +190,14 @@ static int read_pci(const void *fdt, int node, struct iommu_desc *d, bool *unnum
 	return ret;
 }
 
+static int read_amd(const void *fdt, struct iommu_desc *d)
+{
+	int len, node = fdt_node_offset_by_compatible(fdt, -1, AMD_VI_COMPATIBLE);
+	const void *ivrs = node < 0 ? NULL : fdt_getprop(fdt, node, AMD_VI_IVRS, &len);
+
+	return ivrs ? iommu_desc_set_ivrs(d, ivrs, len) : 0;
+}
+
 int iommu_read_fdt(const char *path, struct iommu_desc *d)
 {
 	bool unnumbered = false;
@@ -205,6 +213,8 @@ int iommu_read_fdt(const char *path, struct iommu_desc *d)
 	for (node = 0; !ret && node >= 0; node = fdt_next_node(fdt, node, NULL))
 		if (is_pci(fdt, node))
 			ret = read_pci(fdt, node, d, &unnumbered);
+	if (!ret)
+		ret = read_amd(fdt, d);
 	free(fdt);
 	for (i = 0; i < d->itses.count; i++)
 		d->itses.u[i].in_use = true;

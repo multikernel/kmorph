@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
-/* An IORT or MADT under construction */
+/* An IORT, IVRS or MADT under construction */
 struct acpi_table {
 	unsigned char b[1024];
 	size_t len;
@@ -35,6 +35,16 @@ static inline void madt_put_its(struct acpi_table *t, uint32_t id, uint64_t base
 	acpi_put32(t, t->len + 4, id);
 	acpi_put64(t, t->len + 8, base);
 	t->len += 20;
+	acpi_put32(t, 4, t->len);
+}
+
+/* A block of the IVRS, which for an IVHD begins with its unit's address */
+static inline void ivrs_block(struct acpi_table *t, uint8_t type, uint16_t size, uint64_t base)
+{
+	t->b[t->len] = type;
+	memcpy(t->b + t->len + 2, &size, 2);
+	acpi_put64(t, t->len + 8, base);
+	t->len += size;
 	acpi_put32(t, 4, t->len);
 }
 

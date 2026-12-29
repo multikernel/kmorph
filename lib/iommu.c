@@ -13,6 +13,8 @@
 #define ITS_PHANDLE(i) (0x6d6b0100 + (uint32_t)(i))
 #define SMMU_PHANDLE(i) (0x6d6b0200 + (uint32_t)(i))
 #define MAX_UNITS 0x100
+/* Every AMD IOMMU has these registers; the driver finds out about more */
+#define AMD_UNIT_SIZE 0x4000
 #define FULL_MASK 0xffffffff
 
 int iommu_unit_index(struct iommu_units *l, const struct iommu_unit *u, size_t *index)
@@ -77,6 +79,7 @@ void iommu_desc_free(struct iommu_desc *d)
 	free(d->domains);
 	free(d->smmus.u);
 	free(d->itses.u);
+	free(d->amd.ivrs);
 	memset(d, 0, sizeof(*d));
 }
 
@@ -91,6 +94,12 @@ bool iommu_desc_use(struct iommu_desc *d, uint64_t base)
 		}
 	}
 	return false;
+}
+
+bool iommu_desc_use_amd(struct iommu_desc *d)
+{
+	d->amd.in_use = d->amd.ivrs;
+	return d->amd.in_use;
 }
 
 static int emit_flag(void *fdt, const char *name, bool set)
@@ -157,10 +166,24 @@ static int emit_map(void *fdt, const char *name, const struct id_map *m,
 	return fdt_property_u32(fdt, mask, m->mask);
 }
 
+static int emit_amd(void *fdt, const struct amd_iommus *amd)
+{
+	char node[32];
+
+	snprintf(node, sizeof(node), "iommu@%llx", (unsigned long long)amd->base);
+	TRY(fdt_begin_node(fdt, node));
+	TRY(fdt_property_string(fdt, "compatible", AMD_VI_COMPATIBLE));
+	TRY(fdtutil_prop_reg(fdt, amd->base, AMD_UNIT_SIZE));
+	TRY(fdt_property(fdt, AMD_VI_IVRS, amd->ivrs, amd->len));
+	return fdt_end_node(fdt);
+}
+
 int iommu_desc_emit(void *fdt, const struct iommu_desc *d)
 {
 	size_t i;
 
+	if (d->amd.in_use)
+		TRY(emit_amd(fdt, &d->amd));
 	for (i = 0; i < d->smmus.count; i++)
 		if (d->smmus.u[i].in_use)
 			TRY(emit_smmu(fdt, &d->smmus.u[i], SMMU_PHANDLE(i)));

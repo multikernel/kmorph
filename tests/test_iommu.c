@@ -12,6 +12,8 @@ static char iort_path[] = "/tmp/kmorph-test-iort-XXXXXX";
 static char madt_path[] = "/tmp/kmorph-test-madt-XXXXXX";
 static char fdt_path[] = "/tmp/kmorph-test-fdt-XXXXXX";
 
+static char ivrs_path[] = "/tmp/kmorph-test-ivrs-XXXXXX";
+
 static struct acpi_table iort, madt;
 
 static int read_tables(struct iommu_desc *d)
@@ -382,10 +384,87 @@ static void an_smmu_this_kernel_does_not_drive_is_left_out(void)
 	iommu_desc_free(&again);
 }
 
+static void put_ivrs(void)
+{
+	struct acpi_table t;
+
+	acpi_begin(&t, "IVRS", 48);
+	ivrs_block(&t, 0x20, 32, 0xdead0000);		/* memory, no unit */
+	ivrs_block(&t, 0x11, 40, 0x1fedc0000);
+	ivrs_block(&t, 0x11, 40, 0xfedd0000);
+	CHECK_EQ(file_write(ivrs_path, t.b, t.len), 0);
+}
+
+static void the_ivrs_is_passed_on_at_the_first_unit(void)
+{
+	struct iommu_desc d = { 0 }, again;
+	void *table;
+	size_t len;
+
+	put_ivrs();
+	CHECK_EQ(iommu_read_ivrs(ivrs_path, &d), 0);
+	CHECK_EQ(d.amd.base, 0x1fedc0000);
+	CHECK(iommu_desc_use_amd(&d));
+	write_host_tree(&d);
+	iommu_desc_free(&d);
+
+	CHECK_EQ(iommu_read_fdt(fdt_path, &again), 0);
+	CHECK_EQ(again.amd.base, 0x1fedc0000);
+	CHECK(!again.amd.in_use);
+	CHECK_EQ(file_read(ivrs_path, &table, &len), 0);
+	CHECK_EQ(again.amd.len, len);
+	CHECK(again.amd.len == len && !memcmp(again.amd.ivrs, table, len));
+	free(table);
+	iommu_desc_free(&again);
+}
+
+static void amd_iommus_not_driven_are_left_out(void)
+{
+	struct iommu_desc d = { 0 }, again;
+
+	put_ivrs();
+	CHECK_EQ(iommu_read_ivrs(ivrs_path, &d), 0);
+	write_host_tree(&d);
+	iommu_desc_free(&d);
+	CHECK_EQ(iommu_read_fdt(fdt_path, &again), 0);
+	CHECK(!again.amd.ivrs);
+	iommu_desc_free(&again);
+}
+
+static void check_ivrs_names_no_unit(const struct acpi_table *t)
+{
+	struct iommu_desc d = { 0 };
+
+	CHECK_EQ(file_write(ivrs_path, t->b, t->len), 0);
+	CHECK_EQ(iommu_read_ivrs(ivrs_path, &d), 0);
+	CHECK(!iommu_desc_use_amd(&d));
+	iommu_desc_free(&d);
+}
+
+static void an_ivrs_without_a_unit_describes_nothing(void)
+{
+	struct iommu_desc d = { 0 };
+	struct acpi_table t;
+
+	CHECK_EQ(iommu_read_ivrs("/nonexistent", &d), 0);
+	CHECK(!d.amd.ivrs);
+	acpi_begin(&t, "IVRS", 48);
+	check_ivrs_names_no_unit(&t);
+	ivrs_block(&t, 0x11, 40, 0xfedc0000);
+	acpi_put32(&t, 4, t.len + 1);			/* longer than the file */
+	check_ivrs_names_no_unit(&t);
+	acpi_put32(&t, 4, t.len);
+	t.b[50] = 41;					/* a block past the end */
+	check_ivrs_names_no_unit(&t);
+	t.b[50] = 0;					/* one that never ends */
+	check_ivrs_names_no_unit(&t);
+}
+
 TEST_MAIN({
 	close(mkstemp(iort_path));
 	close(mkstemp(madt_path));
 	close(mkstemp(fdt_path));
+	close(mkstemp(ivrs_path));
 	RUN(acpi_maps_requesters_through_the_smmu_to_the_its);
 	RUN(acpi_splits_a_range_over_the_itses_behind_the_smmu);
 	RUN(acpi_without_an_smmu_maps_to_the_its);
@@ -399,7 +478,11 @@ TEST_MAIN({
 	RUN(bridges_without_a_domain_cannot_be_told_apart);
 	RUN(a_host_tree_reads_back_as_it_was_written);
 	RUN(an_smmu_this_kernel_does_not_drive_is_left_out);
+	RUN(the_ivrs_is_passed_on_at_the_first_unit);
+	RUN(amd_iommus_not_driven_are_left_out);
+	RUN(an_ivrs_without_a_unit_describes_nothing);
 	unlink(iort_path);
 	unlink(madt_path);
 	unlink(fdt_path);
+	unlink(ivrs_path);
 })
