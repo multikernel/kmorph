@@ -48,7 +48,8 @@ memory  = 512MB
 
 # systemd units the successor runs before the takeover, from a standby
 # image kmorph arm builds, so that they are already up when it happens.
-# They must start without the disk and the network.
+# They must start without the disk and the network, and can write only to
+# /run, /tmp and the journal until then.
 #standby = nginx.service
 
 # Further paths the standby image carries.
