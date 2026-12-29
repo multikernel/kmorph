@@ -14,18 +14,10 @@
 #include "standby.h"
 #include "standby_link.h"
 
-static const char *const pseudo_fs[] = { "/proc", "/sys", "/dev", "/run" };
-#define N_PSEUDO (sizeof(pseudo_fs) / sizeof(pseudo_fs[0]))
-
 static int sys_mount(const char *src, const char *target, const char *type,
 		     unsigned long flags, const char *data)
 {
 	return mount(src, target, type, flags, data) < 0 ? -errno : 0;
-}
-
-static int sys_umount(const char *target)
-{
-	return umount(target) < 0 ? -errno : 0;
 }
 
 static int sys_mkdir(const char *path)
@@ -47,16 +39,6 @@ static int sys_copy(const char *from, const char *to)
 	ret = file_write(to, buf, len);
 	free(buf);
 	return ret;
-}
-
-static int sys_chdir(const char *path)
-{
-	return chdir(path) < 0 ? -errno : 0;
-}
-
-static int sys_chroot(const char *path)
-{
-	return chroot(path) < 0 ? -errno : 0;
 }
 
 static int sys_write(const char *path, const char *text)
@@ -107,85 +89,8 @@ static void sys_idle(void)
 }
 
 const struct standby_env standby_default_env = {
-	sys_mount, sys_umount, sys_mkdir, sys_copy, sys_chdir, sys_chroot, sys_write,
-	sys_fork, sys_exec, sys_link_up, sys_idle,
+	sys_mount, sys_mkdir, sys_copy, sys_write, sys_fork, sys_exec, sys_link_up, sys_idle,
 };
-
-static void moved_path(char *buf, size_t len, const char *fs)
-{
-	snprintf(buf, len, STANDBY_ROOT "%s", fs);
-}
-
-static void move_back(const struct standby_env *env, size_t moved)
-{
-	char path[64];
-
-	while (moved--) {
-		moved_path(path, sizeof(path), pseudo_fs[moved]);
-		env->mount(path, pseudo_fs[moved], NULL, MS_MOVE, NULL);
-	}
-}
-
-static int move_pseudo_fs(const struct standby_env *env)
-{
-	char path[64];
-	size_t i;
-	int ret;
-
-	for (i = 0; i < N_PSEUDO; i++) {
-		moved_path(path, sizeof(path), pseudo_fs[i]);
-		ret = env->mount(pseudo_fs[i], path, NULL, MS_MOVE, NULL);
-		if (ret) {
-			log_err("standby: cannot move %s into the image: %s",
-				pseudo_fs[i], strerror(-ret));
-			move_back(env, i);
-			return ret;
-		}
-	}
-	return 0;
-}
-
-/* The image's root must be a mount of its own, not rootfs, for the takeover's pivot_root. */
-static int make_root(const struct standby_env *env)
-{
-	int ret = env->chdir(STANDBY_ROOT);
-
-	if (!ret)
-		ret = env->mount(".", "/", NULL, MS_MOVE, NULL);
-	if (ret) {
-		env->chdir("/");
-		return ret;
-	}
-	ret = env->chroot(".");
-	if (!ret)
-		ret = env->chdir("/");
-	return ret;
-}
-
-static const char *const layer_dirs[] = {
-	"/run/kmorph", STANDBY_LAYERS, STANDBY_LAYERS "/image", STANDBY_LAYERS "/upper",
-	STANDBY_LAYERS "/work", STANDBY_ROOT,
-};
-
-/* The standby services write where they please; what they write lives in memory. */
-static int mount_root(const struct standby_env *env)
-{
-	size_t i;
-	int ret = 0;
-
-	for (i = 0; i < sizeof(layer_dirs) / sizeof(layer_dirs[0]) && !ret; i++)
-		ret = env->mkdir(layer_dirs[i]);
-	if (!ret)
-		ret = env->mount(STANDBY_IMAGE, STANDBY_LAYERS "/image", "erofs", MS_RDONLY, NULL);
-	if (ret)
-		return ret;
-	ret = env->mount("overlay", STANDBY_ROOT, "overlay", 0,
-			 "lowerdir=" STANDBY_LAYERS "/image,upperdir=" STANDBY_LAYERS
-			 "/upper,workdir=" STANDBY_LAYERS "/work");
-	if (ret)
-		env->umount(STANDBY_LAYERS "/image");
-	return ret;
-}
 
 /* Without a link standby services still bind the machine's addresses, to serve from the takeover. */
 static void allow_nonlocal_bind(const struct standby_env *env)
@@ -201,16 +106,19 @@ int standby_enter(const struct standby_env *env, const char *config_path)
 {
 	int ret, pid;
 
-	ret = mount_root(env);
+	ret = env->mkdir(STANDBY_RUN);
+	if (!ret)
+		ret = env->mount("tmpfs", "/tmp", "tmpfs", MS_NOSUID | MS_NODEV, "mode=1777");
 	if (ret) {
-		log_err("standby: cannot mount %s: %s", STANDBY_IMAGE, strerror(-ret));
+		log_err("standby: cannot make room for what the services write: %s",
+			strerror(-ret));
 		return ret;
 	}
 
 	ret = env->copy(config_path, STANDBY_CONFIG);
 	if (ret) {
 		log_err("standby: cannot copy %s: %s", config_path, strerror(-ret));
-		goto unmount;
+		return ret;
 	}
 	/* Only the predecessor's arm hands over a network identity; an image may carry none. */
 	ret = env->copy(NETSNAP_PATH, STANDBY_NETWORK);
@@ -220,14 +128,11 @@ int standby_enter(const struct standby_env *env, const char *config_path)
 	if (ret && ret != -ENOENT)
 		log_warn("standby: cannot copy %s: %s", STLINK_PATH, strerror(-ret));
 
-	ret = move_pseudo_fs(env);
-	if (ret)
-		goto unmount;
-	ret = make_root(env);
+	/* A write that would be lost at the takeover has to fail, not to succeed in memory */
+	ret = env->mount(NULL, "/", NULL, MS_REMOUNT | MS_BIND | MS_RDONLY, NULL);
 	if (ret) {
-		log_err("standby: cannot make the image the root: %s", strerror(-ret));
-		move_back(env, N_PSEUDO);
-		goto unmount;
+		log_err("standby: cannot make the root read-only: %s", strerror(-ret));
+		return ret;
 	}
 
 	if (env->link_up())
@@ -247,10 +152,5 @@ int standby_enter(const struct standby_env *env, const char *config_path)
 	log_err("standby: cannot execute %s: %s; kmorphd goes on without the standby services",
 		STANDBY_INIT, strerror(-ret));
 	env->idle();
-	return ret;
-
-unmount:
-	env->umount(STANDBY_ROOT);
-	env->umount(STANDBY_LAYERS "/image");
 	return ret;
 }
