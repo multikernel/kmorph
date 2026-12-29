@@ -1,6 +1,8 @@
 #ifndef KMORPHD_STANDBY_H
 #define KMORPHD_STANDBY_H
 
+#include <stddef.h>
+
 /*
  * A standby image is a root filesystem the successor runs from its
  * initramfs before the takeover, so that chosen services are already up
@@ -11,6 +13,8 @@
 #define STANDBY_INIT	"/sbin/init"
 #define STANDBY_CONFIG	STANDBY_RUN "/kmorph.conf"
 #define STANDBY_NETWORK	STANDBY_RUN "/network"
+/* A line for each standby unit that failed, written by kmorph-standby-failed@.service */
+#define STANDBY_FAILED	STANDBY_RUN "/standby-failed"
 
 struct standby_env {
 	const char *mountinfo_path;
@@ -37,5 +41,8 @@ extern const struct standby_env standby_default_env;
  * -EOPNOTSUPP when this kernel could not pivot away from it.
  */
 int standby_enter(const struct standby_env *env, const char *config_path);
+
+/* The units path lists, each once and separated by commas; "" when there are none. */
+void standby_failed_units(const char *path, char *buf, size_t len);
 
 #endif

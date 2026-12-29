@@ -213,6 +213,12 @@ build_standby() {
 			"$staging/etc/systemd/system/kmorph-standby.target.wants/$unit"
 	done
 
+	for unit in $standby; do
+		mkdir -p "$staging/etc/systemd/system/$unit.d"
+		printf '[Unit]\nOnFailure=kmorph-standby-failed@%%n.service\n' \
+			> "$staging/etc/systemd/system/$unit.d/kmorph-failed.conf"
+	done
+
 	# The root is read-only once it runs, so what gets mounted on must be there.
 	mkdir -p "$staging/tmp" "$staging/sysroot"
 	: > "$staging/standby-root"

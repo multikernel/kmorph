@@ -52,6 +52,8 @@ static int status_run(const struct kmorph_config *cfg, const char *name, const s
 	printf("kmorphd: %s predecessor=%s last_probe=%llums error=%d\n",
 	       reply.state, reply.predecessor,
 	       (unsigned long long)reply.last_probe_ms, reply.last_error);
+	if (*reply.failed_units)
+		printf("failed standby units: %s\n", reply.failed_units);
 	return 0;
 }
 

@@ -315,7 +315,7 @@ static bool answer_request(struct daemon *d, int fd)
 	struct status_reply r;
 	enum request_kind kind;
 	bool accepted = false;
-	char reply[128];
+	char reply[STATUS_LINE_MAX];
 	size_t payload;
 	int len, line;
 
@@ -330,6 +330,7 @@ static bool answer_request(struct daemon *d, int fd)
 		len = answer_network(d, buf + line, reply, sizeof(reply));
 	} else {
 		fill_status(d, &r);
+		standby_failed_units(STANDBY_FAILED, r.failed_units, sizeof(r.failed_units));
 		len = request_format_status(&r, reply, sizeof(reply));
 	}
 	if (len > 0)
