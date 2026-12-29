@@ -127,7 +127,7 @@ static int iommu_node_filter(const struct dirent *d)
 	return !strncmp(d->d_name, "iommu@", 6);
 }
 
-int devtree_read_iommus(const char *root, struct rangelist *out)
+static int read_iommus_in(const char *root, const char *rel, struct rangelist *out)
 {
 	char dir[PATH_MAX], path[PATH_MAX + NAME_MAX + 8];
 	struct dirent **nodes;
@@ -135,7 +135,7 @@ int devtree_read_iommus(const char *root, struct rangelist *out)
 	size_t len;
 	int n, i, ret = 0;
 
-	prop_path(dir, sizeof(dir), root, IOMMUS_REL);
+	prop_path(dir, sizeof(dir), root, rel);
 	n = scandir(dir, &nodes, iommu_node_filter, alphasort);
 	if (n < 0)
 		return errno == ENOENT ? 0 : -errno;
@@ -149,6 +149,16 @@ int devtree_read_iommus(const char *root, struct rangelist *out)
 		free(reg);
 	}
 	free(nodes);
+	return ret;
+}
+
+/* On x86 the host's kernel describes them, on arm64 its kmorph in the host tree */
+int devtree_read_iommus(const char *root, struct rangelist *out)
+{
+	int ret = read_iommus_in(root, IOMMUS_REL, out);
+
+	if (!ret)
+		ret = read_iommus_in(root, HOST_TREE_REL, out);
 	if (ret)
 		rangelist_free(out);
 	return ret;

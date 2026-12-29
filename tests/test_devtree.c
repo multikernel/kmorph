@@ -92,6 +92,25 @@ static void a_successor_arms_the_next_generation(void)
 	put("model", "generation-3", 13);
 }
 
+static void finds_the_iommus_in_the_host_tree(void)
+{
+	uint64_t reg[] = { 0x9050000, 0x20000 };
+	struct rangelist l = RANGELIST_INIT;
+	char path[512];
+
+	CHECK_EQ(devtree_read_iommus(root, &l), 0);
+	CHECK_EQ(l.count, 0);
+	snprintf(path, sizeof(path), "%s/chosen/multikernel,host-tree", root);
+	mkdir(path, 0755);
+	snprintf(path, sizeof(path), "%s/chosen/multikernel,host-tree/iommu@9050000", root);
+	mkdir(path, 0755);
+	put_u64s("chosen/multikernel,host-tree/iommu@9050000/reg", reg, 2);
+	CHECK_EQ(devtree_read_iommus(root, &l), 0);
+	CHECK_EQ(l.count, 1);
+	CHECK_EQ(l.r[0].base, 0x9050000);
+	rangelist_free(&l);
+}
+
 /* A firmware tree's model names the board, not a generation. */
 static void a_host_arms_generation_one(void)
 {
@@ -112,4 +131,5 @@ TEST_MAIN({
 	RUN(a_successor_arms_the_next_generation);
 	RUN(host_tree_absence_is_detected);
 	RUN(a_host_arms_generation_one);
+	RUN(finds_the_iommus_in_the_host_tree);
 })

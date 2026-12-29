@@ -23,6 +23,7 @@
 #include "kmorph/file.h"
 #include "kmorph/host_tree.h"
 #include "kmorph/iomem.h"
+#include "kmorph/iommu.h"
 #include "kmorph/madt.h"
 #include "kmorph/memblock.h"
 #include "kmorph/netsnap.h"
@@ -71,6 +72,8 @@ const struct arm_hooks arm_default_hooks = {
 	.pci_root = PCI_SYSFS_ROOT,
 	.block_size_path = MEMORY_BLOCK_SIZE_PATH,
 	.madt_path = MADT_PATH,
+	.iort_path = IORT_PATH,
+	.fdt_path = FDT_PATH,
 	.iomem_path = IOMEM_PATH,
 	.vmcoreinfo_path = VMCOREINFO_PATH,
 	.cpu_root = CPU_SYSFS_ROOT,
@@ -131,10 +134,12 @@ static int check_pool_fits(const struct pool_view *pool, const struct kmorph_con
 	return 0;
 }
 
+#define SMMU_V3_PREFIX "smmu3."
+
 /* As the drivers of the IOMMUs a multikernel kernel can take over name them in sysfs */
 static bool iommu_takeable(const char *name)
 {
-	static const char *const prefixes[] = { "smmu3.", "dmar", "ivhd" };
+	static const char *const prefixes[] = { SMMU_V3_PREFIX, "dmar", "ivhd" };
 	size_t i;
 
 	for (i = 0; i < sizeof(prefixes) / sizeof(*prefixes); i++)
@@ -143,11 +148,27 @@ static bool iommu_takeable(const char *name)
 	return false;
 }
 
+static int read_iommus(const struct arm_hooks *h, struct iommu_desc *d)
+{
+	bool acpi = !access(h->madt_path, F_OK);
+	int ret;
+
+	ret = acpi ? iommu_read_acpi(h->iort_path, h->madt_path, d) :
+		     iommu_read_fdt(h->fdt_path, d);
+	if (ret == -ENOENT && !acpi)
+		return 0;
+	if (ret)
+		log_err("cannot tell the SMMUs and ITSes from %s: %s",
+			acpi ? h->iort_path : h->fdt_path, strerror(-ret));
+	return ret;
+}
+
 /*
  * An IOMMU nobody takes over goes on translating through the dead kernel's
  * tables, and the devices behind it are lost to the successor.
  */
-static int check_iommus(const struct kmorph_config *cfg, const char *pci_root)
+static int check_iommus(const struct kmorph_config *cfg, const char *pci_root,
+			struct iommu_desc *described)
 {
 	struct pci_list all;
 	size_t i;
@@ -169,6 +190,13 @@ static int check_iommus(const struct kmorph_config *cfg, const char *pci_root)
 		}
 		if (ret) {
 			log_err("cannot tell the IOMMU of %s: %s", id, strerror(-ret));
+			break;
+		}
+		/* The kernel names an SMMU by its address */
+		if (!strncmp(iommu, SMMU_V3_PREFIX, strlen(SMMU_V3_PREFIX)) &&
+		    !iommu_desc_use(described, strtoull(iommu + strlen(SMMU_V3_PREFIX), NULL, 16))) {
+			log_err("the firmware does not describe %s, which %s is behind", iommu, id);
+			ret = -ENOENT;
 			break;
 		}
 		if (iommu_takeable(iommu))
@@ -450,11 +478,13 @@ static int machine_ram(const struct arm_hooks *h, struct rangeset *ram)
  * adopt what is named here.
  */
 static int build_host_tree(const struct kmorph_config *cfg, const struct arm_hooks *h,
-			   const struct cpulist *machine, struct host_tree *ht)
+			   const struct cpulist *machine, const struct iommu_desc *iommus,
+			   struct host_tree *ht)
 {
 	int ret;
 
 	memset(ht, 0, sizeof(*ht));
+	ht->iommus = iommus;
 	ht->cpus.ids = malloc(machine->count * sizeof(*ht->cpus.ids));
 	if (!ht->cpus.ids)
 		return -ENOMEM;
@@ -481,14 +511,15 @@ static int build_host_tree(const struct kmorph_config *cfg, const struct arm_hoo
 
 static int create_instance(const struct kmorph_config *cfg, const struct cpulist *machine,
 			   const char *name, const struct mkfs *fs, const struct arm_hooks *h,
-			   const struct screen *screen, size_t nets)
+			   const struct screen *screen, const struct iommu_desc *iommus,
+			   size_t nets)
 {
 	struct host_tree ht;
 	void *dtbo;
 	size_t len;
 	int tx, ret;
 
-	ret = build_host_tree(cfg, h, machine, &ht);
+	ret = build_host_tree(cfg, h, machine, iommus, &ht);
 	if (ret)
 		return ret;
 	ret = dt_build_instance_create(name, &cfg->cpus, cfg->memory, &cfg->devices,
@@ -1068,6 +1099,7 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 	struct kmorph_config resolved;
 	struct cpulist machine, cpus = { NULL, 0 };
 	struct screen screen, *shown = NULL;
+	struct iommu_desc iommus = { 0 };
 	struct strlist devices;
 	char earlycon[128], *net_text = NULL;
 	uint32_t id;
@@ -1120,7 +1152,9 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 	resolved.cpus = cpus;
 	cfg = &resolved;
 
-	ret = check_iommus(cfg, h->pci_root);
+	ret = read_iommus(h, &iommus);
+	if (!ret)
+		ret = check_iommus(cfg, h->pci_root, &iommus);
 	if (ret)
 		goto out;
 	ret = ensure_pool(cfg, &machine, fs, h);
@@ -1141,7 +1175,7 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 		ret = initrd_fd;
 		goto out;
 	}
-	ret = create_instance(cfg, &machine, name, fs, h, shown, plan.link.count);
+	ret = create_instance(cfg, &machine, name, fs, h, shown, &iommus, plan.link.count);
 	if (ret)
 		goto out;
 	ret = mkfs_instance_id(fs, name, &id);
@@ -1165,6 +1199,7 @@ out:
 	if (initrd_fd >= 0)
 		close(initrd_fd);
 	free(net_text);
+	iommu_desc_free(&iommus);
 	strlist_free(&devices);
 	cpulist_free(&cpus);
 	cpulist_free(&machine);

@@ -59,6 +59,8 @@ int host_tree_emit(void *fdt, const struct host_tree *ht)
 	}
 	if (ht->devices.count)
 		TRY(dt_emit_pci_devices(fdt, &ht->devices));
+	if (ht->iommus)
+		TRY(iommu_desc_emit(fdt, ht->iommus));
 	if (vmcore_info_present(&ht->vmcore))
 		TRY(emit_vmcore(fdt, &ht->vmcore));
 	return 0;

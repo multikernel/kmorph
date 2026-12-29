@@ -6,6 +6,7 @@
 
 #include "test.h"
 #include "fdt_helpers.h"
+#include "iort_helpers.h"
 #include "kmorph/file.h"
 #include "kmorph/fdtutil.h"
 #include "kmorph/memblock.h"
@@ -15,6 +16,7 @@
 #include "arm.h"
 
 static char sysfs[] = "/tmp/kmorph-test-arm-XXXXXX";
+static char iort_path[600], fdt_path[600];
 static char pci_root[600], block_size[600], madt_path[600], iomem_path[600], dt_cpus[600];
 static char vmcoreinfo_path[600], cpu_root[600], kcore_path[600];
 static char image_path[600], login_path[600], class_root[600], usb_root[600];
@@ -139,6 +141,8 @@ static const struct arm_hooks hooks = {
 	.pci_root = pci_root,
 	.block_size_path = block_size,
 	.madt_path = madt_path,
+	.iort_path = iort_path,
+	.fdt_path = fdt_path,
 	.iomem_path = iomem_path,
 	.vmcoreinfo_path = vmcoreinfo_path,
 	.cpu_root = cpu_root,
@@ -1332,9 +1336,46 @@ static void arm_refuses_an_iommu_no_successor_can_take_over(void)
 	CHECK_STREQ(calls.seq, "");
 }
 
+static void put_iort_with_smmu(uint64_t base)
+{
+	struct acpi_table t;
+	uint32_t smmu, root;
+
+	iort_begin(&t);
+	smmu = iort_smmu3(&t, base, 1, 0);
+	root = iort_pci_root(&t, 0);
+	iort_map(&t, root, 0, 0xffff, 0, smmu, 0);
+	CHECK_EQ(file_write(iort_path, t.b, t.len), 0);
+}
+
+static void arm_describes_the_smmu_in_the_host_tree(void)
+{
+	void *dtbo;
+	size_t len;
+	int ht, pci, n;
+
+	put_iort_with_smmu(0x9050000);
+	CHECK_EQ(arm_behind("", "smmu3.0x0000000009050000", "DMA\n"), 0);
+	unlink(iort_path);
+	dtbo = read_blob("overlays/new", &len);
+	ht = chosen_host_tree(dtbo);
+	CHECK(fdt_subnode_offset(dtbo, ht, "iommu@9050000") >= 0);
+	pci = fdt_subnode_offset(dtbo, ht, "pci@0");
+	CHECK(pci >= 0);
+	CHECK(fdt_getprop(dtbo, pci, "iommu-map", &n) && n == 16);
+	free(dtbo);
+}
+
+static void arm_refuses_an_smmu_the_firmware_does_not_describe(void)
+{
+	put_iort_with_smmu(0x9060000);
+	CHECK_EQ(arm_behind("", "smmu3.0x0000000009050000", "DMA\n"), -ENOENT);
+	CHECK_STREQ(calls.seq, "");
+	unlink(iort_path);
+}
+
 static void arm_accepts_the_iommus_a_successor_takes_over(void)
 {
-	CHECK_EQ(arm_behind("", "smmu3.0x9050000", "DMA\n"), 0);
 	CHECK_EQ(arm_behind("", "dmar0", "DMA-FQ\n"), 0);
 	CHECK_EQ(arm_behind("", "ivhd0", "DMA-FQ\n"), 0);
 }
@@ -1691,6 +1732,8 @@ TEST_MAIN({
 	mkdir(pci_root, 0755);
 	snprintf(block_size, sizeof(block_size), "%s/block_size_bytes", sysfs);
 	snprintf(madt_path, sizeof(madt_path), "%s/APIC", sysfs);
+	snprintf(iort_path, sizeof(iort_path), "%s/IORT", sysfs);
+	snprintf(fdt_path, sizeof(fdt_path), "%s/fdt", sysfs);
 	snprintf(iomem_path, sizeof(iomem_path), "%s/iomem", sysfs);
 	snprintf(vmcoreinfo_path, sizeof(vmcoreinfo_path), "%s/vmcoreinfo", sysfs);
 	snprintf(cpu_root, sizeof(cpu_root), "%s/cpu", sysfs);
@@ -1742,6 +1785,8 @@ TEST_MAIN({
 	RUN(a_failed_pool_keeps_the_record_of_the_kept_memory);
 	RUN(arm_refuses_a_pool_baseline_with_an_unknown_device);
 	RUN(arm_refuses_an_iommu_no_successor_can_take_over);
+	RUN(arm_describes_the_smmu_in_the_host_tree);
+	RUN(arm_refuses_an_smmu_the_firmware_does_not_describe);
 	RUN(arm_accepts_the_iommus_a_successor_takes_over);
 	RUN(a_passthrough_iommu_matters_only_to_a_lent_device);
 	RUN(missing_pool_devices_are_added_by_overlay);

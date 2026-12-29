@@ -2,6 +2,7 @@
 #define KMORPH_HOST_TREE_H
 
 #include "kmorph/crashinfo.h"
+#include "kmorph/iommu.h"
 #include "kmorph/parse.h"
 #include "kmorph/pci.h"
 #include "kmorph/ranges.h"
@@ -20,6 +21,7 @@
  *       memory@X { device_type = "memory"; reg = <base size>; } ...
  *       devices { pci_dddd_bb_ss_f { device-type = "pci"; pci-id;
  *                                   vendor-id; device-id; class-code; } ... }
+ *       iommu@X, msi-controller@X, pci@N    on arm64, see iommu.h
  *       vmcore {                       optional: what a vmcore needs
  *           #address-cells = <2>; #size-cells = <2>;
  *           page-offset = <u64>;       beyond the memory itself
@@ -43,6 +45,7 @@ struct host_tree {
 	struct rangeset ram;
 	struct pci_list devices;
 	struct vmcore_info vmcore;
+	const struct iommu_desc *iommus;	/* to emit; not owned, and not read back */
 };
 
 /* Properties and subnodes of the node, into a node open on fdt. */

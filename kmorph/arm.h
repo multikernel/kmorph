@@ -25,6 +25,8 @@ struct arm_hooks {
 	const char *pci_root;		/* /sys/bus/pci/devices */
 	const char *block_size_path;	/* memory block size, hex */
 	const char *madt_path;		/* ACPI MADT, for the machine CPU list */
+	const char *iort_path;		/* ACPI IORT, for the SMMUs and ITSes */
+	const char *fdt_path;		/* the tree this kernel booted from, for them without ACPI */
 	const char *iomem_path;		/* /proc/iomem, for the machine RAM map */
 	const char *vmcoreinfo_path;	/* /sys/kernel/vmcoreinfo */
 	const char *cpu_root;		/* /sys/devices/system/cpu, for crash_notes */

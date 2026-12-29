@@ -23,7 +23,7 @@ static void emits_cpus_ram_and_devices_under_the_node(void)
 	uint64_t ids[] = { 0, 1, 2, 3 };
 	struct pci_ids devs[] = { { "0000:09:00.0", 0x1af4, 0x1041, 0x020000 },
 				  { "0000:00:1f.0", 0x8086, 0x2918, 0x060100 } };
-	struct host_tree ht = { { ids, 4 }, RANGESET_INIT, { devs, 2 }, VMCORE_INFO_INIT };
+	struct host_tree ht = { { ids, 4 }, RANGESET_INIT, { devs, 2 }, VMCORE_INFO_INIT, NULL };
 	void *fdt = fdt_test_begin(4096);
 	int node, mem, devices, dev, plen;
 
@@ -55,8 +55,8 @@ static void emits_cpus_ram_and_devices_under_the_node(void)
 static void emit_needs_cpus_and_ram(void)
 {
 	uint64_t ids[] = { 0 };
-	struct host_tree ht = { { ids, 1 }, RANGESET_INIT, { NULL, 0 }, VMCORE_INFO_INIT };
-	struct host_tree nocpus = { { NULL, 0 }, RANGESET_INIT, { NULL, 0 }, VMCORE_INFO_INIT };
+	struct host_tree ht = { { ids, 1 }, RANGESET_INIT, { NULL, 0 }, VMCORE_INFO_INIT, NULL };
+	struct host_tree nocpus = { { NULL, 0 }, RANGESET_INIT, { NULL, 0 }, VMCORE_INFO_INIT, NULL };
 	void *fdt = fdt_test_begin(1024);
 
 	CHECK(host_tree_emit(fdt, &ht) < 0);
@@ -160,7 +160,7 @@ static void missing_directory_is_enoent(void)
 static void emits_the_vmcore_node_when_present(void)
 {
 	uint64_t ids[] = { 0, 1 };
-	struct host_tree ht = { { ids, 2 }, RANGESET_INIT, { NULL, 0 }, VMCORE_INFO_INIT };
+	struct host_tree ht = { { ids, 2 }, RANGESET_INIT, { NULL, 0 }, VMCORE_INFO_INIT, NULL };
 	void *fdt = fdt_test_begin(4096);
 	int node, vm, sub, len;
 	const fdt64_t *cells;
@@ -200,7 +200,7 @@ static void emits_the_vmcore_node_when_present(void)
 static void omits_the_vmcore_node_when_absent(void)
 {
 	uint64_t ids[] = { 0 };
-	struct host_tree ht = { { ids, 1 }, RANGESET_INIT, { NULL, 0 }, VMCORE_INFO_INIT };
+	struct host_tree ht = { { ids, 1 }, RANGESET_INIT, { NULL, 0 }, VMCORE_INFO_INIT, NULL };
 	void *fdt = fdt_test_begin(1024);
 	int node;
 

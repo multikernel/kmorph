@@ -657,8 +657,9 @@ next successor is armed all the same. An upgrade writes no dump.
 4. **IOMMUs.** On a machine whose IOMMUs still translate DMA through the
    dead host's page tables, kmorphd holds drivers off and clears Bus Master
    Enable even without `reset_devices`. Once every function is taken and
-   quiet, it claims each unit its kernel describes under
-   `/chosen/multikernel,iommus`: the successor's kernel switches the unit
+   quiet, it claims each unit described under
+   `/chosen/multikernel,iommus`, or on arm64 in the host tree: the
+   successor's kernel switches the unit
    to tables of its own, with identity entries for its devices, and to the
    interrupt remapping it already kept in step with the host's. A function
    left untaken or live keeps the unit the dead host's. Unless every unit
@@ -740,7 +741,9 @@ returns to load, boot, halt and fence, and vsock for liveness and requests.
    CPU on the machine, from the ACPI MADT, the firmware device tree or the
    kernel's own host tree, the machine's RAM, which is the RAM map from
    `/proc/iomem` with the pool, or the list in the kernel's own host tree,
-   and the PCI inventory from sysfs. With `dump` set, the tree also carries a `vmcore`
+   and the PCI inventory from sysfs. On arm64 it also describes the SMMUv3s
+   and ITSes behind the PCI devices, from the ACPI IORT and MADT or the
+   device tree this kernel booted from. With `dump` set, the tree also carries a `vmcore`
    node with where the kernel keeps its vmcoreinfo, its per-CPU crash note
    buffers and its direct map; the node also tells the predecessor kernel
    to save each CPU's registers when it stops, so the dump carries them.
@@ -756,7 +759,7 @@ returns to load, boot, halt and fence, and vsock for liveness and requests.
    tree goes into the successor's `/chosen` as it was given, and beside it
    the kernel adds what only it knows, the control regions the successor
    must never treat as free memory (`multikernel,reserved-memory`), the
-   IOMMU units, and the park slot where fenced CPUs will wait.
+   IOMMU units on x86, and the park slot where fenced CPUs will wait.
 
 The successor kernel registers every CPU named in the host tree at boot,
 because a CPU can only be fenced or hot-added if it was enumerated then.
