@@ -108,7 +108,6 @@ void ops_free(struct ops *o)
 {
 	free(o->foreign);
 	rangelist_free(&o->iommus);
-	rangeset_free(&o->preserved);
 	rangeset_free(&o->adoptable);
 	rangeset_free(&o->daxfs);
 	takeable_free(&o->takeable);
@@ -479,69 +478,47 @@ int ops_devices(struct ops *o)
 	return ret ? ret : net;
 }
 
-/* With a dump configured the memory stays unclaimed until it is copied. */
+/*
+ * With a dump configured the memory stays unclaimed for kmorph dump, which
+ * writes it out and adopts it once the machine's root is there to hold the
+ * file. Memory nobody is told about would be lost, so a record that cannot
+ * be written costs the dump instead.
+ */
+static bool leave_for_dump(struct ops *o)
+{
+	int ret;
+
+	if (!o->env.dump_path || !o->adoptable.count)
+		return false;
+	ret = dump_pending_write(o->env.dump_pending_path, &o->takeable.memory, &o->adoptable);
+	if (ret) {
+		log_err("cannot record the dump in %s: %s; adopting the memory without one",
+			o->env.dump_pending_path, strerror(-ret));
+		unlink(o->env.dump_pending_path);
+		return false;
+	}
+	log_info("%llu MB left unclaimed until it is dumped to %s",
+		 (unsigned long long)rangeset_total(&o->takeable.memory) >> 20, o->env.dump_path);
+	return true;
+}
+
 int ops_adopt(struct ops *o)
 {
 	struct rangeset none = RANGESET_INIT;
-	const struct rangeset *now = &o->adoptable;
 	int ret;
 
 	ret = plan_adoption(o);
 	if (ret)
 		return ret;
-	if (o->env.dump_path) {
-		ret = rangeset_copy(&o->preserved, &o->adoptable);
-		if (ret)
-			return ret;
-		now = &none;
-	}
-	return apply_adopt(o, &o->takeable.cpus, now);
-}
-
-int ops_preserve(struct ops *o)
-{
-	struct dump_stats st;
-	int ret;
-
-	if (!o->env.dump_path || !o->preserved.count)
-		return 0;
-	ret = dump_vmcore(o->env.mem_path, &o->takeable.memory, &o->host.vmcore,
-			  o->env.dump_path, &st);
-	if (ret)
-		log_err("dump to %s failed: %s; memory left in the pool", o->env.dump_path,
-			strerror(-ret));
-	else
-		log_info("predecessor memory dumped to %s: %llu MB in %zu ranges, %zu CPU notes, vmcoreinfo %s",
-			 o->env.dump_path,
-			 (unsigned long long)rangeset_total(&o->takeable.memory) >> 20,
-			 o->takeable.memory.count, st.cpu_notes,
-			 st.vmcoreinfo ? "present" : "absent");
-	return ret;
-}
-
-int ops_reap(struct ops *o)
-{
-	struct cpulist none = { NULL, 0 };
-	int ret;
-
-	if (!o->preserved.count)
-		return 0;
-	ret = apply_adopt(o, &none, &o->preserved);
-	if (!ret)
-		rangeset_free(&o->preserved);
-	return ret;
+	return apply_adopt(o, &o->takeable.cpus, leave_for_dump(o) ? &none : &o->adoptable);
 }
 
 static int tk_fence(void *ctx) { return ops_fence(ctx); }
 static int tk_devices(void *ctx) { return ops_devices(ctx); }
 static int tk_adopt(void *ctx) { return ops_adopt(ctx); }
-static int tk_preserve(void *ctx) { return ops_preserve(ctx); }
-static int tk_reap(void *ctx) { return ops_reap(ctx); }
 
 const struct takeover_ops ops_takeover_base = {
 	.fence = tk_fence,
 	.devices = tk_devices,
 	.adopt = tk_adopt,
-	.preserve = tk_preserve,
-	.reap = tk_reap,
 };

@@ -20,4 +20,16 @@ int dump_vmcore(const char *mem_path, const struct rangeset *ranges,
 		const struct vmcore_info *vi, const char *out_path,
 		struct dump_stats *stats);
 
+/*
+ * What a takeover with a dump configured leaves for kmorph dump: the
+ * predecessor's memory to write out, and the part of it to adopt after.
+ * The successor's own root is in memory, so the dump waits for the
+ * machine's.
+ */
+#define DUMP_PENDING_PATH "/run/kmorph/dump-pending"
+
+int dump_pending_write(const char *path, const struct rangeset *dump,
+		       const struct rangeset *reap);
+int dump_pending_read(const char *path, struct rangeset *dump, struct rangeset *reap);
+
 #endif

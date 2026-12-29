@@ -46,9 +46,6 @@ static void continue_takeover(struct takeover *t)
 		set_state(t, TK_FENCED);
 		return;
 	}
-	/* A failed dump leaves the memory unclaimed rather than destroying it. */
-	if (!step(t, t->ops->preserve))
-		step(t, t->ops->reap);
 	set_state(t, TK_TAKEN_OVER);
 }
 

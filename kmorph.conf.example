@@ -82,8 +82,8 @@ memory  = 512MB
 # Retries of a fence that could not park every CPU.
 #fence_retries = 3
 
-# File to receive the predecessor's memory as a vmcore before it is
-# reclaimed. A FIFO works. Unset: reclaim at once.
+# File on the machine's own file systems to receive the predecessor's
+# memory as a vmcore before it is reclaimed. Unset: reclaim at once.
 #dump = /var/crash/predecessor.vmcore
 
 # Reset each adopted device before its driver binds, or clear its bus

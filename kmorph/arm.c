@@ -16,6 +16,7 @@
 #include "kmorph/devname.h"
 #include "kmorph/devtree.h"
 #include "kmorph/dt.h"
+#include "kmorph/dump.h"
 #include "kmorph/log.h"
 #include "kmorph/mksys.h"
 #include "kmorph/pci.h"
@@ -81,6 +82,7 @@ const struct arm_hooks arm_default_hooks = {
 	.own_host_tree = HOST_TREE_DIR,
 	.dt_cpus = DEVTREE_CPUS,
 	.pool_claim_path = POOL_CLAIM_PATH,
+	.dump_pending_path = DUMP_PENDING_PATH,
 	.net_snapshot = net_snapshot,
 	.mountinfo_path = MOUNTINFO_PATH,
 	.daemon_status = client_status,
@@ -1026,6 +1028,11 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 	if (!mkfs_instance_id(fs, name, &id)) {
 		log_err("successor %s already exists; run 'kmorph disarm' first", name);
 		return -EEXIST;
+	}
+	/* The pool and the successor loaded into it would overwrite memory still to be dumped */
+	if (h->dump_pending_path && !access(h->dump_pending_path, F_OK)) {
+		log_err("the predecessor's memory is not dumped yet; kmorph-dump.service does that");
+		return -EBUSY;
 	}
 	/* A successor whose probes go unanswered takes this kernel for dead */
 	ret = h->check_transport();

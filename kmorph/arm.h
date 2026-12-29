@@ -37,6 +37,7 @@ struct arm_hooks {
 	const char *own_host_tree;	/* the host tree this kernel booted with, if a spawn */
 	const char *dt_cpus;		/* the firmware tree's /cpus, without ACPI */
 	const char *pool_claim_path;	/* memory kmorphd kept for the pool, if this kernel took over */
+	const char *dump_pending_path;	/* there while the predecessor's memory waits for kmorph dump */
 	/* The network identity of the NICs but those in skip, as text; NULL: none is handed over. */
 	int (*net_snapshot)(const struct strlist *skip, char **text);
 	const char *mountinfo_path;	/* the mount table, for the DAXFS to keep; NULL: none is kept */
