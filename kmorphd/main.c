@@ -83,6 +83,8 @@ static void fill_status(const struct daemon *d, struct status_reply *r)
 		 d->handed_over ? "handed-over" : probe_result_name(d->last_result));
 	r->last_probe_ms = d->last_probe_ms ? now_ms() - d->last_probe_ms : 0;
 	r->last_error = takeover_error(&d->tk);
+	if (!r->last_error && d->ops.undriven_count)
+		r->last_error = -ENODEV;
 }
 
 static void write_state_file(const struct daemon *d)
@@ -195,6 +197,8 @@ static void on_tick(struct daemon *d)
 		return;
 	if (d->tk.state >= TK_FENCING) {
 		drop_probe(d);
+		if (ops_update_undriven(&d->ops))
+			write_state_file(d);
 		takeover_handle(&d->tk, TK_EV_RETRY);
 		return;
 	}

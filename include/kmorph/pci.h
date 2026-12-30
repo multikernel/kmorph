@@ -14,6 +14,7 @@ struct pci_ids {
 	uint32_t vendor;
 	uint32_t device;
 	uint32_t class;		/* base class, subclass, prog-if */
+	char driver[32];	/* empty: none, or one a new kernel would not bind by itself */
 };
 
 struct pci_list {
@@ -28,6 +29,9 @@ int pci_iommu_name(const char *sysfs_root, const char *pci_id, char *name, size_
 /* Whether this kernel lets the function's DMA through that IOMMU untranslated */
 bool pci_iommu_passthrough(const char *sysfs_root, const char *pci_id);
 
+/* -ENOENT when no driver is bound */
+int pci_driver_name(const char *sysfs_root, const char *pci_id, char *name, size_t size);
+
 /* Through the PCI bus in sysfs, rooted at bus_root (PCI_BUS_ROOT) */
 int pci_set_autoprobe(const char *bus_root, bool on);
 int pci_probe_driver(const char *bus_root, const char *pci_id);
@@ -35,7 +39,7 @@ int pci_probe_driver(const char *bus_root, const char *pci_id);
 int pci_reset_function(const char *bus_root, const char *pci_id);
 int pci_clear_bus_master(const char *bus_root, const char *pci_id);
 
-/* Every PCI function under sysfs_root, in name order. */
+/* Every PCI function under sysfs_root with its driver, in name order. */
 int pci_list_all(const char *sysfs_root, struct pci_list *out);
 void pci_list_free(struct pci_list *l);
 

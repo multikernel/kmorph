@@ -87,6 +87,30 @@ static void a_function_that_is_an_iommu_is_behind_none(void)
 	CHECK_EQ(pci_iommu_name(root, "0000:00:01.2", name, sizeof(name)), -ENOENT);
 }
 
+static void the_list_names_the_driver_of_each_device(void)
+{
+	char path[512];
+	struct pci_list all;
+
+	snprintf(path, sizeof(path), "%s/0000:09:00.0/driver", root);
+	CHECK_EQ(symlink("../../../bus/pci/drivers/virtio-pci", path), 0);
+	CHECK_EQ(pci_list_all(root, &all), 0);
+	CHECK_STREQ(all.devs[0].driver, "");
+	CHECK_STREQ(all.devs[1].driver, "virtio-pci");
+	pci_list_free(&all);
+
+	snprintf(path, sizeof(path), "%s/0000:09:00.0/driver_override", root);
+	CHECK_EQ(file_write(path, "(null)\n", 7), 0);
+	CHECK_EQ(pci_list_all(root, &all), 0);
+	CHECK_STREQ(all.devs[1].driver, "virtio-pci");
+	pci_list_free(&all);
+
+	CHECK_EQ(file_write(path, "vfio-pci\n", 9), 0);
+	CHECK_EQ(pci_list_all(root, &all), 0);
+	CHECK_STREQ(all.devs[1].driver, "");
+	pci_list_free(&all);
+}
+
 static void unknown_device_is_enoent(void)
 {
 	struct pci_ids ids;
@@ -111,6 +135,7 @@ TEST_MAIN({
 	RUN(lists_every_device_in_sysfs_order);
 	RUN(tells_the_iommu_a_function_is_behind);
 	RUN(a_function_that_is_an_iommu_is_behind_none);
+	RUN(the_list_names_the_driver_of_each_device);
 	RUN(unknown_device_is_enoent);
 	RUN(malformed_id_is_rejected);
 })

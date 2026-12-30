@@ -352,16 +352,20 @@ TAKEN_OVER predecessor=silent last_probe=181ms error=0
 The first word is the state, `predecessor` is the last probe result
 (`alive`, `silent` or `handed-over`), `last_probe` the time since it,
 `error` the errno the last step failed with, else the first failure to take
-a device or restore a NIC's identity, else 0. The states are ARMED,
+a device or restore a NIC's identity, else `ENODEV` while a device that had
+a driver under the predecessor has had none in the successor, else 0. The
+kernel log names such devices. A driver that binds later, from a module on
+the disk for example, clears the error, and a device pinned to a driver
+through `driver_override` is not checked. The states are ARMED,
 SUSPECT (one or more timeouts), FENCING, FENCE_FAILED, FENCED and
 TAKEN_OVER. Once the takeover is done, kmorphd also creates
 `/run/kmorph/taken-over`, for whatever runs next to wait for.
 
 TAKEN_OVER means that the predecessor is fenced and its CPUs and memory are
 adopted, or with `dump` set, that its memory is left for
-`kmorph-dump.service`. A device that could not be taken does not hold it up, and shows in
-`error`. The root file system is mounted only afterwards, so the state says
-nothing about it.
+`kmorph-dump.service`. A device that could not be taken or that no driver
+has bound does not hold it up, and shows in `error`. The root file system is
+mounted only afterwards, so the state says nothing about it.
 
 ## Standby services
 

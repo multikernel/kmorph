@@ -170,6 +170,24 @@ static int read_device_u32(const char *dir, const char *node, const char *prop, 
 	return ret;
 }
 
+static int read_device_driver(const char *dir, const char *node, struct pci_ids *d)
+{
+	char rel[NAME_MAX + 32], *name;
+	size_t len;
+	int ret;
+
+	snprintf(rel, sizeof(rel), "devices/%s/driver", node);
+	ret = read_optional(dir, rel, (void **)&name, &len);
+	if (ret || !name)
+		return ret;
+	if (len && len <= sizeof(d->driver) && !name[len - 1])
+		memcpy(d->driver, name, len);
+	else
+		ret = -EINVAL;
+	free(name);
+	return ret;
+}
+
 static int read_pci_device(const char *dir, const char *node, struct pci_ids *d)
 {
 	char path[PATH_MAX], *id;
@@ -191,6 +209,8 @@ static int read_pci_device(const char *dir, const char *node, struct pci_ids *d)
 		ret = read_device_u32(dir, node, "device-id", &d->device);
 	if (!ret)
 		ret = read_device_u32(dir, node, "class-code", &d->class);
+	if (!ret)
+		ret = read_device_driver(dir, node, d);
 	return ret;
 }
 

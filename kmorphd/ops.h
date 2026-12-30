@@ -49,8 +49,10 @@ struct ops {
 	struct rangeset adoptable;	/* takeable memory the kernel can hot-add */
 	struct range pool_claim;	/* takeable memory kept for the next pool */
 	struct rangeset daxfs;		/* regions of the DAXFS to mount again, never adopted */
-	const char **foreign;		/* PCI ids of the predecessor's devices */
+	const struct pci_ids **foreign;	/* the predecessor's devices */
 	size_t foreign_count;
+	const struct pci_ids **undriven;	/* those it drove that no driver has bound yet */
+	size_t undriven_count;
 	size_t devices_adopted;
 };
 
@@ -61,6 +63,8 @@ int ops_fence(struct ops *o);
 int ops_adopt_devices(struct ops *o);
 /* Adopts the devices and puts the network identity back; the first failure of either. */
 int ops_devices(struct ops *o);
+/* Forgets the devices a driver has bound since; whether there were any. */
+bool ops_update_undriven(struct ops *o);
 int ops_adopt(struct ops *o);
 
 /* Adapters for the state machine; on_state is left for the daemon to set. */
