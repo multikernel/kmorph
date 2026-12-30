@@ -359,6 +359,37 @@ static void write_host_tree(struct iommu_desc *d)
 	free(fdt);
 }
 
+static void its_handles_avoid_the_predecessors_range(void)
+{
+	struct iommu_desc d;
+	const fdt32_t *map;
+	void *fdt;
+	size_t len;
+	int node, bytes, found = 0;
+
+	put_firmware_tree(0);
+	CHECK_EQ(iommu_read_fdt(fdt_path, &d), 0);
+	CHECK_EQ(fdtutil_build(build_host_tree, &d, &fdt, &len), 0);
+	for (node = 0; node >= 0; node = fdt_next_node(fdt, node, NULL)) {
+		map = fdt_getprop(fdt, node, "msi-map", &bytes);
+		if (!map)
+			continue;
+		CHECK_EQ(bytes % 16, 0);
+		for (int i = 0; i < bytes / 16; i++) {
+			uint32_t h = fdt32_to_cpu(map[4 * i + 1]);
+			int its = fdt_node_offset_by_phandle(fdt, h);
+
+			CHECK(h < 0x6d6b0100 || h >= 0x6d6b0200);
+			CHECK(its >= 0);
+			CHECK_EQ(fdt_node_check_compatible(fdt, its, "arm,gic-v3-its"), 0);
+			found++;
+		}
+	}
+	CHECK(found > 0);
+	free(fdt);
+	iommu_desc_free(&d);
+}
+
 /* What a successor passes on is what it was told */
 static void a_host_tree_reads_back_as_it_was_written(void)
 {
@@ -650,6 +681,7 @@ TEST_MAIN({
 	RUN(a_malformed_iort_is_rejected);
 	RUN(a_firmware_tree_gives_physical_addresses_and_its_maps);
 	RUN(bridges_without_a_domain_cannot_be_told_apart);
+	RUN(its_handles_avoid_the_predecessors_range);
 	RUN(a_host_tree_reads_back_as_it_was_written);
 	RUN(an_smmu_this_kernel_does_not_drive_is_left_out);
 	RUN(the_ivrs_is_passed_on_at_the_first_unit);

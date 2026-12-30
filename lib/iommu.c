@@ -9,8 +9,12 @@
 
 #define TRY(expr) do { int _r = (expr); if (_r) return _r; } while (0)
 
-/* Clear of the few phandles the kernel gives out in a boot tree */
-#define ITS_PHANDLE(i) (0x6d6b0100 + (uint32_t)(i))
+/*
+ * Older arm64 hosts also emit their own ITS nodes under /chosen at
+ * 0x6d6b0100 + index. The whole boot tree shares one phandle space.
+ * Keep the two MAX_UNITS ranges here clear of the old host's range.
+ */
+#define ITS_PHANDLE(i) (0x6d6b0300 + (uint32_t)(i))
 #define UNIT_PHANDLE(i) (0x6d6b0200 + (uint32_t)(i))
 #define MAX_UNITS 0x100
 /* Every AMD IOMMU has these registers; the driver finds out about more */
