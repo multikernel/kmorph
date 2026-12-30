@@ -21,8 +21,8 @@ static void check_cells(const void *fdt, int node)
 static void emits_cpus_ram_and_devices_under_the_node(void)
 {
 	uint64_t ids[] = { 0, 1, 2, 3 };
-	struct pci_ids devs[] = { { "0000:09:00.0", 0x1af4, 0x1041, 0x020000 },
-				  { "0000:00:1f.0", 0x8086, 0x2918, 0x060100 } };
+	struct pci_ids devs[] = { { "0000:09:00.0", 0x1af4, 0x1041, 0x020000, "virtio-pci" },
+				  { "0000:00:1f.0", 0x8086, 0x2918, 0x060100, "" } };
 	struct host_tree ht = { { ids, 4 }, RANGESET_INIT, { devs, 2 }, VMCORE_INFO_INIT, NULL };
 	void *fdt = fdt_test_begin(4096);
 	int node, mem, devices, dev, plen;
@@ -48,6 +48,9 @@ static void emits_cpus_ram_and_devices_under_the_node(void)
 	CHECK_STREQ(fdt_getprop(fdt, dev, "pci-id", NULL), "0000:09:00.0");
 	CHECK_EQ(fdt32_to_cpu(*(const fdt32_t *)fdt_getprop(fdt, dev, "vendor-id", &plen)), 0x1af4);
 	CHECK_EQ(fdt32_to_cpu(*(const fdt32_t *)fdt_getprop(fdt, dev, "class-code", &plen)), 0x020000);
+	CHECK_STREQ(fdt_getprop(fdt, dev, "driver", NULL), "virtio-pci");
+	dev = fdt_next_subnode(fdt, dev);
+	CHECK(!fdt_getprop(fdt, dev, "driver", NULL));
 	free(fdt);
 	rangeset_free(&ht.ram);
 }
@@ -128,6 +131,12 @@ static void reads_cpus_ram_and_devices_back_from_a_directory(void)
 	CHECK_STREQ(ht.devices.devs[0].id, "0000:00:01.0");
 	CHECK_EQ(ht.devices.devs[0].device, 0x1041);
 	CHECK(pci_is_bridge(&ht.devices.devs[0]));
+	CHECK_STREQ(ht.devices.devs[0].driver, "");
+	host_tree_free(&ht);
+
+	put("devices/pci_0000_00_01_0/driver", "pcieport", 9);
+	CHECK_EQ(host_tree_read(dir, &ht), 0);
+	CHECK_STREQ(ht.devices.devs[0].driver, "pcieport");
 	host_tree_free(&ht);
 }
 

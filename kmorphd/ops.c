@@ -28,14 +28,15 @@ static int list_foreign(struct ops *o)
 	size_t i;
 
 	o->foreign = calloc(o->host.devices.count + 1, sizeof(*o->foreign));
-	if (!o->foreign)
+	o->undriven = calloc(o->host.devices.count + 1, sizeof(*o->undriven));
+	if (!o->foreign || !o->undriven)
 		return -ENOMEM;
 	for (i = 0; i < o->host.devices.count; i++) {
 		const struct pci_ids *d = &o->host.devices.devs[i];
 
 		snprintf(path, sizeof(path), "%s/devices/%s", o->env.pci_bus, d->id);
 		if (!pci_is_bridge(d) && access(path, F_OK))
-			o->foreign[o->foreign_count++] = d->id;
+			o->foreign[o->foreign_count++] = d;
 	}
 	return 0;
 }
@@ -107,6 +108,7 @@ int ops_init(struct ops *o, const struct ops_env *env)
 void ops_free(struct ops *o)
 {
 	free(o->foreign);
+	free(o->undriven);
 	rangelist_free(&o->iommus);
 	rangeset_free(&o->adoptable);
 	rangeset_free(&o->daxfs);
@@ -398,11 +400,11 @@ int ops_adopt_devices(struct ops *o)
 		hold = false;
 	}
 	for (i = 0; i < o->foreign_count; i++) {
-		ret = adopt_device(o, o->foreign[i]);
+		ret = adopt_device(o, o->foreign[i]->id);
 		if (ret && !first)
 			first = ret;
 		if (!ret)
-			adopted[o->devices_adopted++] = o->foreign[i];
+			adopted[o->devices_adopted++] = o->foreign[i]->id;
 	}
 	if (!hold) {
 		log_info("adopted %zu devices", o->devices_adopted);
@@ -440,6 +442,45 @@ out:
 	return first;
 }
 
+static bool has_driver(const struct ops *o, const struct pci_ids *d)
+{
+	char root[PATH_MAX], driver[32];
+
+	snprintf(root, sizeof(root), "%s/devices", o->env.pci_bus);
+	return !pci_driver_name(root, d->id, driver, sizeof(driver));
+}
+
+bool ops_update_undriven(struct ops *o)
+{
+	size_t i, left = 0, before = o->undriven_count;
+
+	for (i = 0; i < before; i++) {
+		const struct pci_ids *d = o->undriven[i];
+
+		if (has_driver(o, d))
+			log_info("device %s has a driver now", d->id);
+		else
+			o->undriven[left++] = d;
+	}
+	o->undriven_count = left;
+	return left != before;
+}
+
+/* Writing drivers_probe succeeds even when the probe fails or no driver matches. */
+static void watch_undriven(struct ops *o)
+{
+	size_t i;
+
+	for (i = 0; i < o->foreign_count; i++) {
+		const struct pci_ids *d = o->foreign[i];
+
+		if (!*d->driver || has_driver(o, d))
+			continue;
+		o->undriven[o->undriven_count++] = d;
+		log_warn("device %s has no driver yet; the predecessor's was %s", d->id, d->driver);
+	}
+}
+
 static int restore_network(struct ops *o)
 {
 	const struct netsnap *s = o->env.network;
@@ -473,6 +514,8 @@ int ops_devices(struct ops *o)
 
 	if (o->env.network && o->env.net_env)
 		net = restore_network(o);
+	/* After the wait for the NICs, which gives modules time to load */
+	watch_undriven(o);
 	if (o->env.standby_link)
 		standby_link_all_ports(o->env.link_env, o->env.standby_link);
 	return ret ? ret : net;

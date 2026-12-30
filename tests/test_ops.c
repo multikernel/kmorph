@@ -591,6 +591,49 @@ static void without_reset_drivers_bind_as_devices_join(void)
 	put_rel(pci, "drivers_autoprobe", "1", 1);
 }
 
+#define HOST_DEVICES "chosen/multikernel,host-tree/devices/"
+
+static void bind_driver(const char *id, const char *driver)
+{
+	char path[1024], target[64];
+
+	snprintf(path, sizeof(path), "%s/devices/%s/driver", pci, id);
+	snprintf(target, sizeof(target), "../../../bus/pci/drivers/%s", driver);
+	CHECK_EQ(symlink(target, path), 0);
+}
+
+/* The NIC at 05:00.0 had no driver on the predecessor, so it needs none here. */
+static void devices_the_predecessor_drove_are_watched_until_bound(void)
+{
+	struct ops o;
+
+	setup_env(NULL);
+	put_rel(devtree, HOST_DEVICES "pci_0000_04_00_0/driver", "nvme", 5);
+	CHECK_EQ(ops_init(&o, &env), 0);
+	mkdir_rel(pci, "devices/0000:04:00.0");
+	mkdir_rel(pci, "devices/0000:05:00.0");
+	CHECK_EQ(o.undriven_count, 0);
+
+	CHECK_EQ(ops_devices(&o), 0);
+	CHECK_EQ(o.undriven_count, 1);
+	CHECK_STREQ(o.undriven[0]->id, "0000:04:00.0");
+	CHECK(!ops_update_undriven(&o));
+
+	bind_driver("0000:04:00.0", "nvme");
+	CHECK(ops_update_undriven(&o));
+	CHECK_EQ(o.undriven_count, 0);
+
+	/* An administrator may unbind it later */
+	remove_rel(pci, "devices/0000:04:00.0/driver");
+	CHECK(!ops_update_undriven(&o));
+	CHECK_EQ(o.undriven_count, 0);
+	ops_free(&o);
+
+	remove_rel(pci, "devices/0000:04:00.0");
+	remove_rel(pci, "devices/0000:05:00.0");
+	remove_rel(devtree, HOST_DEVICES "pci_0000_04_00_0/driver");
+}
+
 #define HOST_IOMMU "chosen/multikernel,host-tree/iommu@fed90000"
 
 static void put_host_iommu(uint64_t base)
@@ -768,6 +811,7 @@ TEST_MAIN({
 	RUN(reset_devices_resets_each_before_its_driver_probes);
 	RUN(adopt_leaves_out_cpus_named_faulty);
 	RUN(without_reset_drivers_bind_as_devices_join);
+	RUN(devices_the_predecessor_drove_are_watched_until_bound);
 	RUN(quiesced_devices_let_the_successor_claim_the_iommu);
 	RUN(the_host_keeps_the_iommu_while_a_device_is_not_adopted);
 	RUN(no_driver_is_probed_behind_an_iommu_left_to_the_host);

@@ -20,7 +20,9 @@
  *       cpus = <u64 ...>;
  *       memory@X { device_type = "memory"; reg = <base size>; } ...
  *       devices { pci_dddd_bb_ss_f { device-type = "pci"; pci-id;
- *                                   vendor-id; device-id; class-code; } ... }
+ *                                   vendor-id; device-id; class-code;
+ *                                   driver;    if one was bound
+ *                                 } ... }
  *       iommu@X, msi-controller@X, pci@N    see iommu.h
  *       vmcore {                       optional: what a vmcore needs
  *           #address-cells = <2>; #size-cells = <2>;
