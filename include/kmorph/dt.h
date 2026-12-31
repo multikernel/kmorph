@@ -18,13 +18,14 @@
 
 /* Overlays for /sys/fs/multikernel/overlays/new */
 /*
- * devices are PCI ids handed over by a second fragment. host_tree, when
- * given, becomes the
- * multikernel,host-tree node of the instance's chosen node, and screen
+ * low, when given, is the pool range that makes up the last part of
+ * memory_bytes. devices are PCI ids. Both are handed over by fragments of
+ * their own. host_tree, when given, becomes the multikernel,host-tree node of the instance's chosen node, and screen
  * its framebuffer node. nets is the number of virtio-net devices.
  */
 int dt_build_instance_create(const char *name, const struct cpulist *cpus,
-			     uint64_t memory_bytes, const struct strlist *devices,
+			     uint64_t memory_bytes, const struct range *low,
+			     const struct strlist *devices,
 			     const struct host_tree *host_tree,
 			     const struct screen *screen, size_t nets,
 			     void **dtbo, size_t *len);
@@ -42,9 +43,9 @@ int dt_build_adopt_device(const char *name, const char *pci_id, void **dtbo, siz
 int dt_build_iommu_add(const char *name, uint64_t base, void **dtbo, size_t *len);
 
 /* Baselines for /sys/fs/multikernel/device_tree */
-/* The pool claims claim (may be NULL) and grows by what memory_bytes needs beyond it. */
+/* The pool claims claims (may be NULL) and grows by what memory_bytes needs beyond them. */
 int dt_build_pool_baseline(const struct cpulist *cpus, uint64_t memory_bytes,
-			   const struct range *claim, const struct pci_list *devices,
+			   const struct rangelist *claims, const struct pci_list *devices,
 			   void **dtb, size_t *len);
 int dt_build_pool_device_add(const struct strlist *devices, void **dtbo, size_t *len);
 int dt_build_foreign_baseline(const struct takeable *t, void **dtb, size_t *len);
@@ -54,6 +55,7 @@ struct pool_view {
 	struct cpulist free_cpus;
 	uint64_t total_bytes;
 	uint64_t free_bytes;
+	struct rangelist chunks;
 	struct strlist devices;		/* PCI ids of the pool's devices */
 };
 

@@ -1203,6 +1203,7 @@ static void a_new_pool_claims_the_memory_kept_at_the_takeover(void)
 {
 	void *tree = fdt_test_granule_tree(4ULL << 20);
 	struct range kept = { 0x40000000, 0x20400000 };
+	struct rangelist kept_list = { &kept, 1 };
 	struct arm_hooks h = hooks;
 	struct mkfs fs = { sysfs };
 	char err[64], claim[512];
@@ -1213,7 +1214,7 @@ static void a_new_pool_claims_the_memory_kept_at_the_takeover(void)
 	setup();
 	snprintf(claim, sizeof(claim), "%s/pool-memory", sysfs);
 	h.pool_claim_path = claim;
-	CHECK_EQ(pool_claim_write(claim, &kept), 0);
+	CHECK_EQ(pool_claim_write(claim, &kept_list), 0);
 	config_free(&cfg);
 	config_parse("cpus = 1-4\nmemory = 512MB\nkernel = /boot/vmlinuz\n", &cfg, err, sizeof(err));
 	put("device_tree", tree, fdt_totalsize(tree));
@@ -1228,6 +1229,121 @@ static void a_new_pool_claims_the_memory_kept_at_the_takeover(void)
 	CHECK(access(claim, F_OK) < 0);
 	free(dtb);
 	config_free(&cfg);
+}
+
+static int low_baseline(const char *iomem, const char *memory, uint64_t reg[2], uint64_t *grow)
+{
+	void *tree = fdt_test_granule_tree(4ULL << 20), *dtb;
+	struct mkfs fs = { sysfs };
+	char err[64], conf[128];
+	int res, mem;
+	size_t len;
+
+	setup();
+	CHECK_EQ(file_write(iomem_path, iomem, strlen(iomem)), 0);
+	config_free(&cfg);
+	snprintf(conf, sizeof(conf), "cpus = 1-4\nmemory = %s\nkernel = /boot/vmlinuz\n", memory);
+	config_parse(conf, &cfg, err, sizeof(err));
+	put("device_tree", tree, fdt_totalsize(tree));
+	free(tree);
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
+	config_free(&cfg);
+	dtb = read_blob("device_tree", &len);
+	res = fdt_path_offset(dtb, "/resources");
+	mem = fdt_subnode_offset(dtb, res, "memory@1");
+	if (mem >= 0) {
+		*grow = fdt_test_get_u64(dtb, mem, "size", 0);
+		mem = fdt_subnode_offset(dtb, res, "memory@0");
+		reg[0] = fdt_test_get_u64(dtb, mem, "reg", 0);
+		reg[1] = fdt_test_get_u64(dtb, mem, "reg", 1);
+	}
+	free(dtb);
+	return mem >= 0;
+}
+
+static void a_new_pool_has_a_part_below_4_gb(void)
+{
+	static const char big[] =
+		"00100000-bffdafff : System RAM\n"
+		"100000000-43fffffff : System RAM\n";
+	uint64_t reg[2], grow;
+
+	CHECK_EQ(low_baseline(big, "1GB", reg, &grow), 1);
+	CHECK_EQ(reg[0], 0xbcc00000);
+	CHECK_EQ(reg[1], 48ULL << 20);
+	CHECK_EQ(grow, (1024ULL - 48 + 4) << 20);
+	/* A small successor keeps most of its memory for its image */
+	CHECK_EQ(low_baseline(big, "128MB", reg, &grow), 1);
+	CHECK_EQ(reg[1], 24ULL << 20);
+	CHECK_EQ(grow, (128ULL - 24 + 4) << 20);
+}
+
+static void a_pool_that_cannot_miss_low_memory_does_not_name_any(void)
+{
+	uint64_t reg[2], grow;
+
+	CHECK_EQ(low_baseline("00100000-7ffdbfff : System RAM\n", "1GB", reg, &grow), 0);
+	/* No room above 4 GB for the pool */
+	CHECK_EQ(low_baseline("00100000-bffdafff : System RAM\n"
+			      "100000000-11fffffff : System RAM\n", "1GB", reg, &grow), 0);
+	CHECK_EQ(low_baseline("8000000000-80ffffffff : System RAM\n", "1GB", reg, &grow), 0);
+}
+
+static void put_two_chunk_pool(uint64_t used)
+{
+	uint64_t free_cpus[] = { 16, 32, 48, 64 };
+	void *fdt = fdt_test_begin(2048);
+
+	fdt_property_u64(fdt, "memory-granule", 4ULL << 20);
+	fdt_begin_node(fdt, "resources");
+	fdt_test_u64_array(fdt, "cpus-available", free_cpus, 4);
+	fdt_begin_node(fdt, "memory@100000000");
+	fdt_test_reg(fdt, 0x100000000, 8ULL << 30);
+	fdt_end_node(fdt);
+	fdt_begin_node(fdt, "memory@b0000000");
+	fdt_test_reg(fdt, 0xb0000000, 48ULL << 20);
+	fdt_end_node(fdt);
+	fdt_end_node(fdt);
+	if (used) {
+		fdt_begin_node(fdt, "instances");
+		fdt_begin_node(fdt, "other");
+		fdt_begin_node(fdt, "resources");
+		fdt_property_u64(fdt, "memory-bytes", used);
+		fdt_end_node(fdt);
+		fdt_end_node(fdt);
+		fdt_end_node(fdt);
+	}
+	fdt_test_finish(fdt);
+	put("device_tree", fdt, fdt_totalsize(fdt));
+	free(fdt);
+}
+
+static void check_low_part_named(uint64_t used, bool named)
+{
+	struct mkfs fs = { sysfs };
+	void *dtbo;
+	size_t len;
+	int node;
+
+	setup();
+	put_two_chunk_pool(used);
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
+	config_free(&cfg);
+	dtbo = read_blob("overlays/new", &len);
+	node = fdt_path_offset(dtbo, "/fragment@1/__overlay__/memory-add/memory@0");
+	CHECK_EQ(node >= 0, named);
+	if (node >= 0) {
+		CHECK_EQ(fdt_test_get_u64(dtbo, node, "reg", 0), 0xb0000000);
+		CHECK_EQ(fdt_test_get_u64(dtbo, node, "reg", 1), 48ULL << 20);
+	}
+	free(dtbo);
+}
+
+static void the_successor_is_given_the_low_part_of_the_pool(void)
+{
+	check_low_part_named(0, true);
+	/* Another instance may have it */
+	check_low_part_named(1ULL << 30, false);
 }
 
 static void arm_waits_for_the_dump_of_the_predecessor(void)
@@ -1250,7 +1366,8 @@ static void arm_waits_for_the_dump_of_the_predecessor(void)
 static void a_failed_pool_keeps_the_record_of_the_kept_memory(void)
 {
 	void *tree = fdt_test_granule_tree(4ULL << 20);
-	struct range kept = { 0x40000000, 0x20400000 }, back = { 0, 0 };
+	struct range kept = { 0x40000000, 0x20400000 };
+	struct rangelist kept_list = { &kept, 1 }, back;
 	struct arm_hooks h = hooks;
 	struct mkfs fs = { sysfs };
 	char err[64], claim[512], path[512];
@@ -1261,7 +1378,7 @@ static void a_failed_pool_keeps_the_record_of_the_kept_memory(void)
 	snprintf(claim, sizeof(claim), "%s/pool-memory", sysfs);
 	snprintf(path, sizeof(path), "%s/device_tree", sysfs);
 	h.pool_claim_path = claim;
-	CHECK_EQ(pool_claim_write(claim, &kept), 0);
+	CHECK_EQ(pool_claim_write(claim, &kept_list), 0);
 	config_free(&cfg);
 	config_parse("cpus = 1-4\nmemory = 512MB\nkernel = /boot/vmlinuz\n", &cfg, err, sizeof(err));
 	put("device_tree", tree, fdt_totalsize(tree));
@@ -1270,8 +1387,10 @@ static void a_failed_pool_keeps_the_record_of_the_kept_memory(void)
 	CHECK(arm_run(&cfg, "generation-1", &fs, &h) < 0);
 	CHECK_EQ(chmod(path, 0644), 0);
 	CHECK_EQ(pool_claim_read(claim, &back), 0);
-	CHECK_EQ(back.base, kept.base);
-	CHECK_EQ(back.size, kept.size);
+	CHECK_EQ(back.count, 1);
+	CHECK_EQ(back.r[0].base, kept.base);
+	CHECK_EQ(back.r[0].size, kept.size);
+	rangelist_free(&back);
 	unlink(claim);
 	config_free(&cfg);
 }
@@ -1437,7 +1556,7 @@ static void missing_pool_devices_are_added_by_overlay(void)
 {
 	struct mkfs fs = { sysfs };
 	const char *present[] = { "0000:09:00.0" };
-	struct pool_view pool = { { NULL, 0 }, 0, 0, { (char **)present, 1 } };
+	struct pool_view pool = { .devices = { (char **)present, 1 } };
 	char err[64];
 	void *dtbo;
 	size_t len;
@@ -1828,6 +1947,9 @@ TEST_MAIN({
 	RUN(arm_initialises_the_pool_when_there_is_none);
 	RUN(new_pool_headroom_is_one_memory_granule);
 	RUN(a_new_pool_claims_the_memory_kept_at_the_takeover);
+	RUN(a_new_pool_has_a_part_below_4_gb);
+	RUN(a_pool_that_cannot_miss_low_memory_does_not_name_any);
+	RUN(the_successor_is_given_the_low_part_of_the_pool);
 	RUN(arm_waits_for_the_dump_of_the_predecessor);
 	RUN(a_failed_pool_keeps_the_record_of_the_kept_memory);
 	RUN(arm_refuses_a_pool_baseline_with_an_unknown_device);

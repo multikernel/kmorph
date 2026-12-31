@@ -2,6 +2,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "kmorph/dt.h"
 #include "kmorph/file.h"
@@ -41,24 +42,58 @@ int memory_granule(const struct mkfs *fs, const char *block_size_path, uint64_t 
 	return memblock_size(block_size_path, granule);
 }
 
-int pool_claim_write(const char *path, const struct range *r)
-{
-	char text[64];
-	int n = snprintf(text, sizeof(text), "%#" PRIx64 " %#" PRIx64 "\n", r->base, r->size);
+/*
+ * The bounce buffer asks for 64 MB and halves that until it fits, so a
+ * power of two would all go to it and leave the DMA zone empty. This
+ * leaves a third.
+ */
+#define LOW_MEMORY_MAX (48ULL << 20)
 
+uint64_t low_memory_size(uint64_t memory, uint64_t granule)
+{
+	uint64_t size = LOW_MEMORY_MAX;
+
+	/* A small successor needs most of its memory for its image */
+	while (size > memory / 4)
+		size /= 2;
+	return size / granule * granule;
+}
+
+int pool_claim_write(const char *path, const struct rangelist *l)
+{
+	char text[256];
+	size_t i, n = 0;
+
+	for (i = 0; i < l->count; i++) {
+		n += snprintf(text + n, sizeof(text) - n, "%#" PRIx64 " %#" PRIx64 "\n",
+			      l->r[i].base, l->r[i].size);
+		if (n >= sizeof(text))
+			return -E2BIG;
+	}
 	return file_write(path, text, n);
 }
 
-int pool_claim_read(const char *path, struct range *r)
+int pool_claim_read(const char *path, struct rangelist *l)
 {
-	char *text;
+	char *text, *line, *save;
 	int ret;
 
+	*l = (struct rangelist)RANGELIST_INIT;
 	ret = file_read_string(path, &text);
 	if (ret)
 		return ret;
-	if (sscanf(text, "%" SCNx64 " %" SCNx64, &r->base, &r->size) != 2 || !r->size)
+	for (line = strtok_r(text, "\n", &save); line && !ret; line = strtok_r(NULL, "\n", &save)) {
+		struct range r;
+
+		if (sscanf(line, "%" SCNx64 " %" SCNx64, &r.base, &r.size) != 2 || !r.size)
+			ret = -EINVAL;
+		else
+			ret = rangelist_add(l, r.base, r.size);
+	}
+	if (!ret && !l->count)
 		ret = -EINVAL;
+	if (ret)
+		rangelist_free(l);
 	free(text);
 	return ret;
 }

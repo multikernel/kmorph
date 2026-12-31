@@ -47,7 +47,7 @@ struct ops {
 	struct cpulist faulty_cpus;	/* named in the kernel's faults node */
 	struct takeable takeable;
 	struct rangeset adoptable;	/* takeable memory the kernel can hot-add */
-	struct range pool_claim;	/* takeable memory kept for the next pool */
+	struct rangelist pool_claims;	/* takeable memory kept for the next pool */
 	struct rangeset daxfs;		/* regions of the DAXFS to mount again, never adopted */
 	const struct pci_ids **foreign;	/* the predecessor's devices */
 	size_t foreign_count;

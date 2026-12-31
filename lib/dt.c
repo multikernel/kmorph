@@ -51,6 +51,7 @@ struct instance_args {
 	const char *name;
 	const struct cpulist *cpus;
 	uint64_t memory_bytes;
+	const struct range *low;
 	const struct strlist *devices;
 	const struct host_tree *host_tree;
 	const struct screen *screen;
@@ -76,6 +77,17 @@ static int emit_device_add(void *fdt, int fragment, const char *target,
 	return fragment_end(fdt);
 }
 
+static int emit_memory_node(void *fdt, size_t index, const struct range *r)
+{
+	char node[32];
+
+	snprintf(node, sizeof(node), "memory@%zu", index);
+	TRY(fdt_begin_node(fdt, node));
+	TRY(fdtutil_prop_reg(fdt, r->base, r->size));
+	TRY(fdt_property_u32(fdt, "mem-type", DT_MEM_NORMAL));
+	return fdt_end_node(fdt);
+}
+
 /* The kernel serves each with mk_vnet, as mk-<name>-<index> on this side */
 static int emit_virtio_nets(void *fdt, size_t nets)
 {
@@ -97,13 +109,16 @@ static int emit_virtio_nets(void *fdt, size_t nets)
 static int build_instance_create(void *fdt, void *arg)
 {
 	const struct instance_args *a = arg;
+	char target[256];
+	int fragment = 1;
 
 	TRY(overlay_begin(fdt, INSTANCES_PATH));
 	TRY(fdt_begin_node(fdt, "instance-create"));
 	TRY(fdt_property_string(fdt, "instance-name", a->name));
 	TRY(fdt_begin_node(fdt, "resources"));
 	TRY(fdtutil_prop_cpulist(fdt, "cpus", a->cpus));
-	TRY(fdt_property_u64(fdt, "memory-bytes", a->memory_bytes));
+	TRY(fdt_property_u64(fdt, "memory-bytes",
+			     a->memory_bytes - (a->low ? a->low->size : 0)));
 	if (a->nets)
 		TRY(emit_virtio_nets(fdt, a->nets));
 	TRY(fdt_end_node(fdt));	/* resources */
@@ -127,25 +142,33 @@ static int build_instance_create(void *fdt, void *arg)
 	TRY(fdt_end_node(fdt));	/* chosen */
 	TRY(fdt_end_node(fdt));	/* instance-create */
 	TRY(fragment_end(fdt));
-	/* Devices join by a second fragment against the instance the first one creates. */
-	if (a->devices && a->devices->count) {
-		char target[256];
-
-		snprintf(target, sizeof(target), INSTANCES_PATH "/%s", a->name);
-		TRY(emit_device_add(fdt, 1, target, a->devices));
+	/* The rest joins by fragments against the instance the first one creates. */
+	snprintf(target, sizeof(target), INSTANCES_PATH "/%s", a->name);
+	/* After the memory the pool picked, so that the image is not loaded into it */
+	if (a->low) {
+		TRY(fragment_begin(fdt, fragment++, target));
+		TRY(fdt_begin_node(fdt, "memory-add"));
+		TRY(emit_memory_node(fdt, 0, a->low));
+		TRY(fdt_end_node(fdt));
+		TRY(fragment_end(fdt));
 	}
+	if (a->devices && a->devices->count)
+		TRY(emit_device_add(fdt, fragment, target, a->devices));
 	return fdt_end_node(fdt);	/* root */
 }
 
 int dt_build_instance_create(const char *name, const struct cpulist *cpus,
-			     uint64_t memory_bytes, const struct strlist *devices,
+			     uint64_t memory_bytes, const struct range *low,
+			     const struct strlist *devices,
 			     const struct host_tree *host_tree,
 			     const struct screen *screen, size_t nets,
 			     void **dtbo, size_t *len)
 {
-	struct instance_args a = { name, cpus, memory_bytes, devices, host_tree, screen, nets };
+	struct instance_args a = {
+		name, cpus, memory_bytes, low, devices, host_tree, screen, nets
+	};
 
-	if (!cpus->count || !memory_bytes)
+	if (!cpus->count || !memory_bytes || (low && low->size >= memory_bytes))
 		return -EINVAL;
 	return fdtutil_build(build_instance_create, &a, dtbo, len);
 }
@@ -191,15 +214,8 @@ static int emit_memory_add(void *fdt, const struct rangeset *memory)
 	size_t i;
 
 	TRY(fdt_begin_node(fdt, "memory-add"));
-	for (i = 0; i < memory->count; i++) {
-		char node[32];
-
-		snprintf(node, sizeof(node), "memory@%zu", i);
-		TRY(fdt_begin_node(fdt, node));
-		TRY(fdtutil_prop_reg(fdt, memory->r[i].base, memory->r[i].size));
-		TRY(fdt_property_u32(fdt, "mem-type", DT_MEM_NORMAL));
-		TRY(fdt_end_node(fdt));
-	}
+	for (i = 0; i < memory->count; i++)
+		TRY(emit_memory_node(fdt, i, &memory->r[i]));
 	return fdt_end_node(fdt);
 }
 
@@ -283,7 +299,7 @@ int dt_build_iommu_add(const char *name, uint64_t base, void **dtbo, size_t *len
 struct pool_args {
 	const struct cpulist *cpus;
 	uint64_t memory_bytes;
-	const struct range *claim;
+	const struct rangelist *claims;
 	const struct pci_list *devices;
 };
 
@@ -324,19 +340,25 @@ static int build_pool_baseline(void *fdt, void *arg)
 {
 	const struct pool_args *a = arg;
 	uint64_t grow = a->memory_bytes;
+	size_t i, claims = a->claims ? a->claims->count : 0;
+	char node[32];
 
 	TRY(fdt_begin_node(fdt, ""));
 	TRY(fdt_begin_node(fdt, "resources"));
 	TRY(fdtutil_prop_cpulist(fdt, "cpus", a->cpus));
-	if (a->claim) {
-		TRY(fdt_begin_node(fdt, "memory@0"));
+	for (i = 0; i < claims; i++) {
+		const struct range *r = &a->claims->r[i];
+
+		snprintf(node, sizeof(node), "memory@%zu", i);
+		TRY(fdt_begin_node(fdt, node));
 		TRY(fdt_property_string(fdt, "device_type", "memory"));
-		TRY(fdtutil_prop_reg(fdt, a->claim->base, a->claim->size));
+		TRY(fdtutil_prop_reg(fdt, r->base, r->size));
 		TRY(fdt_end_node(fdt));
-		grow = grow > a->claim->size ? grow - a->claim->size : 0;
+		grow = grow > r->size ? grow - r->size : 0;
 	}
 	if (grow) {
-		TRY(fdt_begin_node(fdt, a->claim ? "memory@1" : "memory@0"));
+		snprintf(node, sizeof(node), "memory@%zu", claims);
+		TRY(fdt_begin_node(fdt, node));
 		TRY(fdt_property_string(fdt, "device_type", "memory"));
 		TRY(fdt_property_u64(fdt, "size", grow));
 		TRY(fdt_end_node(fdt));
@@ -351,12 +373,12 @@ static int build_pool_baseline(void *fdt, void *arg)
 }
 
 int dt_build_pool_baseline(const struct cpulist *cpus, uint64_t memory_bytes,
-			   const struct range *claim, const struct pci_list *devices,
+			   const struct rangelist *claims, const struct pci_list *devices,
 			   void **dtb, size_t *len)
 {
-	struct pool_args a = { cpus, memory_bytes, claim, devices };
+	struct pool_args a = { cpus, memory_bytes, claims, devices };
 
-	if (!cpus->count || !memory_bytes || (claim && !claim->size))
+	if (!cpus->count || !memory_bytes)
 		return -EINVAL;
 	return fdtutil_build(build_pool_baseline, &a, dtb, len);
 }
@@ -409,20 +431,23 @@ int dt_build_foreign_baseline(const struct takeable *t, void **dtb, size_t *len)
 	return fdtutil_build(build_foreign_baseline, (void *)t, dtb, len);
 }
 
-static uint64_t sum_chunks(const void *fdt, int resources)
+static int collect_chunks(const void *fdt, int resources, struct pool_view *v)
 {
-	uint64_t total = 0;
-	int node;
+	int node, ret;
 
 	fdt_for_each_subnode(node, fdt, resources) {
 		const char *name = fdt_get_name(fdt, node, NULL);
 		uint64_t base, size;
 
-		if (name && !strncmp(name, "memory@", 7) &&
-		    !fdtutil_read_reg(fdt, node, &base, &size))
-			total += size;
+		if (!name || strncmp(name, "memory@", 7) ||
+		    fdtutil_read_reg(fdt, node, &base, &size))
+			continue;
+		ret = rangelist_add(&v->chunks, base, size);
+		if (ret)
+			return ret;
+		v->total_bytes += size;
 	}
-	return total;
+	return 0;
 }
 
 static uint64_t sum_instance_memory(const void *fdt)
@@ -525,10 +550,12 @@ int dt_read_pool(const void *fdt, size_t len, struct pool_view *v)
 		return ret;
 
 	/* A kernel with no pool still describes itself under /resources; chunks mean a pool. */
-	v->total_bytes = sum_chunks(fdt, resources);
-	if (!v->total_bytes) {
+	ret = collect_chunks(fdt, resources, v);
+	if (!ret && !v->total_bytes)
+		ret = -ENOENT;
+	if (ret) {
 		pool_view_free(v);
-		return -ENOENT;
+		return ret;
 	}
 	used = sum_instance_memory(fdt);
 	v->free_bytes = used < v->total_bytes ? v->total_bytes - used : 0;
@@ -549,5 +576,6 @@ int dt_read_memory_granule(const void *fdt, size_t len, uint64_t *granule)
 void pool_view_free(struct pool_view *v)
 {
 	cpulist_free(&v->free_cpus);
+	rangelist_free(&v->chunks);
 	strlist_free(&v->devices);
 }

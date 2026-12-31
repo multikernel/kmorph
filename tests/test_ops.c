@@ -289,6 +289,7 @@ static void adopt_aligns_to_the_memory_granule(void)
 static void the_next_pool_is_kept_out_of_the_adopted_memory(void)
 {
 	struct ops o;
+	struct rangelist file;
 	struct range kept;
 	void *dtbo;
 	size_t len, i;
@@ -301,10 +302,12 @@ static void the_next_pool_is_kept_out_of_the_adopted_memory(void)
 	CHECK_EQ(ops_init(&o, &env), 0);
 	CHECK_EQ(ops_adopt(&o), 0);
 	/* the successor's memory rounded up to the 4 KB granule, plus one granule */
-	CHECK_EQ(o.pool_claim.size, 0x3000);
-	CHECK_EQ(pool_claim_read(poolclaim, &kept), 0);
-	CHECK_EQ(kept.base, o.pool_claim.base);
-	CHECK_EQ(kept.size, o.pool_claim.size);
+	CHECK_EQ(pool_claim_read(poolclaim, &file), 0);
+	CHECK_EQ(file.count, 1);
+	kept = file.r[0];
+	rangelist_free(&file);
+	CHECK_EQ(kept.size, 0x3000);
+	CHECK_EQ(kept.base, o.pool_claims.r[0].base);
 	for (i = 0; i < o.takeable.memory.count; i++)
 		if (o.takeable.memory.r[i].base + o.takeable.memory.r[i].size == kept.base + kept.size)
 			top = kept.base + kept.size;
@@ -323,6 +326,35 @@ static void the_next_pool_is_kept_out_of_the_adopted_memory(void)
 	free(dtbo);
 	ops_free(&o);
 	unlink(poolclaim);
+	env.next_memory = 0;
+	env.pool_claim_path = NULL;
+}
+
+static void the_next_pool_is_kept_a_part_below_4_gb(void)
+{
+	struct rangelist kept;
+	struct ops o;
+
+	setup_env(NULL);
+	put(blocksize, "400000\n", 7);
+	env.next_memory = 512ULL << 20;
+	env.pool_claim_path = poolclaim;
+	CHECK_EQ(ops_init(&o, &env), 0);
+	CHECK_EQ(rangeset_add(&o.host.ram, 0x40000000, 0x40000000), 0);
+	CHECK_EQ(rangeset_add(&o.host.ram, 0x100000000, 0x80000000), 0);
+	CHECK_EQ(ops_adopt(&o), 0);
+	CHECK_EQ(pool_claim_read(poolclaim, &kept), 0);
+	CHECK_EQ(kept.count, 2);
+	CHECK_EQ(kept.r[0].size, (512ULL - 48 + 4) << 20);
+	CHECK_EQ(kept.r[0].base + kept.r[0].size, 0x180000000);
+	CHECK_EQ(kept.r[1].size, 48ULL << 20);
+	CHECK_EQ(kept.r[1].base + kept.r[1].size, 0x80000000);
+	CHECK(!rangeset_contains(&o.adoptable, kept.r[0].base, kept.r[0].size));
+	CHECK(!rangeset_contains(&o.adoptable, kept.r[1].base, kept.r[1].size));
+	rangelist_free(&kept);
+	ops_free(&o);
+	unlink(poolclaim);
+	put(blocksize, "1000\n", 5);
 	env.next_memory = 0;
 	env.pool_claim_path = NULL;
 }
@@ -803,6 +835,7 @@ TEST_MAIN({
 	RUN(adopt_without_dump_takes_everything);
 	RUN(daxfs_regions_stay_out_of_the_adopted_memory);
 	RUN(the_next_pool_is_kept_out_of_the_adopted_memory);
+	RUN(the_next_pool_is_kept_a_part_below_4_gb);
 	RUN(adopt_with_dump_leaves_the_memory_for_kmorph_dump);
 	RUN(a_record_that_cannot_be_written_costs_the_dump_not_the_memory);
 	RUN(adopt_devices_takes_every_function_it_lacks_but_bridges);

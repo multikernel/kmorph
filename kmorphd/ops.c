@@ -111,6 +111,7 @@ void ops_free(struct ops *o)
 	free(o->undriven);
 	rangelist_free(&o->iommus);
 	rangeset_free(&o->adoptable);
+	rangelist_free(&o->pool_claims);
 	rangeset_free(&o->daxfs);
 	takeable_free(&o->takeable);
 	cpulist_free(&o->faulty_cpus);
@@ -133,41 +134,62 @@ int ops_fence(struct ops *o)
  * memory granule, so the slivers around control regions and the successor's
  * own RAM stay unclaimed, still readable through /dev/mem.
  */
+static int keep_range(struct ops *o, const struct range *r)
+{
+	int ret = rangelist_add(&o->pool_claims, r->base, r->size);
+
+	return ret ? ret : rangeset_subtract(&o->adoptable, r->base, r->size);
+}
+
 /*
  * A successor armed from here gets its pool as arm sizes a new one, its
- * memory and one granule, taken whole from the top of the largest range.
- * Hot-removing that much from this kernel later fails once a single page
- * of it is pinned, so it never joins this kernel.
+ * memory and one granule, taken whole from the top of the largest range,
+ * with a part below 4 GB if that range is above it. Hot-removing that much
+ * from this kernel later fails once a single page of it is pinned, so it
+ * never joins this kernel.
  */
 static int keep_for_pool(struct ops *o, uint64_t granule)
 {
-	struct range *largest = NULL, *c = &o->pool_claim;
-	uint64_t want;
+	struct range *largest = NULL, high, low;
+	uint64_t want, low_size;
+	bool has_low;
 	size_t i;
 	int ret;
 
-	c->size = 0;
+	rangelist_free(&o->pool_claims);
 	if (!o->env.next_memory || !o->env.pool_claim_path)
 		return 0;
 	want = (o->env.next_memory + granule - 1) / granule * granule + granule;
+	low_size = low_memory_size(o->env.next_memory, granule);
 	for (i = 0; i < o->adoptable.count; i++)
 		if (!largest || o->adoptable.r[i].size > largest->size)
 			largest = &o->adoptable.r[i];
+	has_low = largest && low_size &&
+		  largest->base + largest->size >= LOW_MEMORY_END + want &&
+		  rangeset_highest(&o->adoptable, LOW_MEMORY_END, low_size, granule, &low);
+	if (has_low)
+		want -= low_size;
 	if (!largest || largest->size < want) {
 		log_warn("no adoptable range holds the %llu MB of a next pool; arm takes it from this kernel",
 			 (unsigned long long)want >> 20);
 		return 0;
 	}
-	c->base = largest->base + largest->size - want;
-	c->size = want;
-	ret = pool_claim_write(o->env.pool_claim_path, c);
+	high = (struct range){ largest->base + largest->size - want, want };
+	ret = keep_range(o, &high);
+	if (!ret && has_low)
+		ret = keep_range(o, &low);
+	if (ret)
+		return ret;
+	ret = pool_claim_write(o->env.pool_claim_path, &o->pool_claims);
 	if (ret) {
 		log_warn("cannot record the memory kept for the next pool in %s: %s",
 			 o->env.pool_claim_path, strerror(-ret));
-		c->size = 0;
-		return 0;
+		for (i = 0, ret = 0; !ret && i < o->pool_claims.count; i++)
+			ret = rangeset_add(&o->adoptable, o->pool_claims.r[i].base,
+					   o->pool_claims.r[i].size);
+		rangelist_free(&o->pool_claims);
 	}
-	return rangeset_subtract(&o->adoptable, c->base, c->size);
+	return ret;
 }
 
 /*
@@ -239,9 +261,9 @@ static int plan_adoption(struct ops *o)
 
 static int apply_adopt(struct ops *o, const struct cpulist *cpus, const struct rangeset *memory)
 {
-	unsigned long long mb, takeable_mb;
+	unsigned long long mb, takeable_mb, kept = 0;
 	void *dtbo;
-	size_t len;
+	size_t len, i;
 	int tx, ret;
 
 	ret = dt_build_adopt(o->self.name, cpus, memory, &dtbo, &len);
@@ -255,11 +277,11 @@ static int apply_adopt(struct ops *o, const struct cpulist *cpus, const struct r
 	}
 	mb = rangeset_total(memory) >> 20;
 	takeable_mb = rangeset_total(&o->takeable.memory) >> 20;
-	if (mb && o->pool_claim.size)
-		log_info("adopted %zu CPUs and %llu of %llu MB (tx %d), %llu MB at %#llx kept for the next pool",
-			 cpus->count, mb, takeable_mb, tx,
-			 (unsigned long long)o->pool_claim.size >> 20,
-			 (unsigned long long)o->pool_claim.base);
+	for (i = 0; i < o->pool_claims.count; i++)
+		kept += o->pool_claims.r[i].size;
+	if (mb && kept)
+		log_info("adopted %zu CPUs and %llu of %llu MB (tx %d), %llu MB in %zu ranges kept for the next pool",
+			 cpus->count, mb, takeable_mb, tx, kept >> 20, o->pool_claims.count);
 	else
 		log_info("adopted %zu CPUs and %llu of %llu MB (tx %d)", cpus->count, mb,
 			 takeable_mb, tx);

@@ -263,18 +263,63 @@ static int lookup_devices(const struct kmorph_config *cfg, const char *pci_root,
 }
 
 static int write_baseline(const struct kmorph_config *cfg, const struct mkfs *fs,
-			  uint64_t pool_bytes, const struct range *claim,
+			  uint64_t pool_bytes, const struct rangelist *claims,
 			  const struct pci_list *devices)
 {
 	void *dtb;
 	size_t len;
 	int ret;
 
-	ret = dt_build_pool_baseline(&cfg->cpus, pool_bytes, claim, devices, &dtb, &len);
+	ret = dt_build_pool_baseline(&cfg->cpus, pool_bytes, claims, devices, &dtb, &len);
 	if (!ret) {
 		ret = mkfs_write_baseline(fs, dtb, len);
 		free(dtb);
 	}
+	return ret;
+}
+
+/* Pinned pages defeat one range or another, and each try takes the kernel a while */
+#define LOW_SEARCH_MS 10000
+
+/*
+ * A pool with a range below 4 GB in it, the highest this kernel can part
+ * with. A pool with no room above that is down there anyway.
+ */
+static int init_pool_with_low(const struct kmorph_config *cfg, const struct mkfs *fs,
+			      const struct arm_hooks *h, uint64_t granule,
+			      const struct pci_list *devices)
+{
+	uint64_t size = low_memory_size(cfg->memory, granule), limit = LOW_MEMORY_END;
+	uint64_t deadline = h->now_ms() + LOW_SEARCH_MS;
+	struct rangeset ram = RANGESET_INIT;
+	struct rangeset high = RANGESET_INIT;
+	int ret = -ENOENT;
+	struct range low;
+
+	if (!size || iomem_system_ram(h->iomem_path, &ram) || rangeset_copy(&high, &ram) ||
+	    rangeset_subtract(&high, 0, LOW_MEMORY_END) ||
+	    rangeset_total(&high) < cfg->memory + granule ||
+	    rangeset_total(&high) == rangeset_total(&ram))
+		goto out;
+	while (rangeset_highest(&ram, limit, size, granule, &low)) {
+		struct rangelist claims = { &low, 1 };
+
+		ret = write_baseline(cfg, fs, cfg->memory + granule, &claims, devices);
+		if (ret != -EBUSY)
+			break;
+		limit = low.base;
+		if (h->now_ms() >= deadline)
+			break;
+	}
+	if (!ret)
+		log_info("%llu MB of the pool at %#llx, for the successor's 32-bit devices",
+			 (unsigned long long)low.size >> 20, (unsigned long long)low.base);
+	else
+		log_warn("no %llu MB below 4 GB for the pool (%s); 32-bit devices may not work after a takeover",
+			 (unsigned long long)size >> 20, strerror(-ret));
+out:
+	rangeset_free(&high);
+	rangeset_free(&ram);
 	return ret;
 }
 
@@ -288,11 +333,12 @@ static int write_baseline(const struct kmorph_config *cfg, const struct mkfs *fs
 static int init_pool(const struct kmorph_config *cfg, const struct mkfs *fs,
 		     const struct arm_hooks *h)
 {
+	struct rangelist claims = RANGELIST_INIT;
 	struct pci_list devices;
-	struct range claim;
-	uint64_t granule, pool_bytes;
+	uint64_t granule, pool_bytes, kept = 0;
 	bool claimed = false;
 	int ret, claim_ret = 0;
+	size_t i;
 
 	if (memory_granule(fs, h->block_size_path, &granule))
 		granule = MEMORY_BLOCK_SIZE_FALLBACK;
@@ -301,28 +347,34 @@ static int init_pool(const struct kmorph_config *cfg, const struct mkfs *fs,
 	ret = lookup_devices(cfg, h->pci_root, &devices);
 	if (ret)
 		return ret;
-	if (h->pool_claim_path && !pool_claim_read(h->pool_claim_path, &claim)) {
-		claim_ret = write_baseline(cfg, fs, pool_bytes, &claim, &devices);
+	if (h->pool_claim_path && !pool_claim_read(h->pool_claim_path, &claims)) {
+		for (i = 0; i < claims.count; i++)
+			kept += claims.r[i].size;
+		claim_ret = write_baseline(cfg, fs, pool_bytes, &claims, &devices);
 		claimed = !claim_ret;
 		/* Unclaimed, the memory is still free for the next arm to take. */
 		if (claimed)
 			unlink(h->pool_claim_path);
 	}
-	if (!claimed)
-		ret = write_baseline(cfg, fs, pool_bytes, NULL, &devices);
+	if (!claimed) {
+		ret = init_pool_with_low(cfg, fs, h, granule, &devices);
+		if (ret)
+			ret = write_baseline(cfg, fs, pool_bytes, NULL, &devices);
+	}
 	free(devices.devs);
 	/* The claim is to blame only if the pool comes up without it */
 	if (claim_ret && !ret)
 		log_warn("cannot claim the %llu MB kept at %#llx for the pool (%s); took the pool from this kernel",
-			 (unsigned long long)claim.size >> 20,
-			 (unsigned long long)claim.base, strerror(-claim_ret));
+			 (unsigned long long)kept >> 20,
+			 (unsigned long long)claims.r[0].base, strerror(-claim_ret));
 	if (ret)
 		log_err("pool initialisation failed: %s", strerror(-ret));
 	else if (claimed)
 		log_info("pool initialised with the successor's resources and the %llu MB kept at the takeover",
-			 (unsigned long long)claim.size >> 20);
+			 (unsigned long long)kept >> 20);
 	else
 		log_info("pool initialised with the successor's resources");
+	rangelist_free(&claims);
 	return ret;
 }
 
@@ -536,21 +588,63 @@ static int build_host_tree(const struct kmorph_config *cfg, const struct arm_hoo
 	return 0;
 }
 
+/*
+ * The part of the successor's memory to name: what a pool that is above
+ * 4 GB otherwise has below it. Another instance may already sit in there,
+ * and the pool's tree does not tell where.
+ */
+static bool pool_low_range(const struct kmorph_config *cfg, const struct mkfs *fs,
+			   const struct arm_hooks *h, struct range *low)
+{
+	bool above = false, below = false;
+	struct pool_view pool;
+	uint64_t granule, size;
+	void *tree;
+	size_t len, i;
+	int ret;
+
+	if (memory_granule(fs, h->block_size_path, &granule))
+		granule = MEMORY_BLOCK_SIZE_FALLBACK;
+	size = low_memory_size(cfg->memory, granule);
+	if (!size || mkfs_read_root_tree(fs, &tree, &len))
+		return false;
+	ret = dt_read_pool(tree, len, &pool);
+	free(tree);
+	if (ret)
+		return false;
+	for (i = 0; i < pool.chunks.count; i++) {
+		const struct range *c = &pool.chunks.r[i];
+
+		if (c->base >= LOW_MEMORY_END) {
+			above = true;
+		} else if (c->size >= size && c->base + size <= LOW_MEMORY_END) {
+			below = true;
+			*low = (struct range){ c->base, size };
+		}
+	}
+	below = below && above && pool.free_bytes == pool.total_bytes;
+	pool_view_free(&pool);
+	return below;
+}
+
 static int create_instance(const struct kmorph_config *cfg, const struct cpulist *machine,
 			   const char *name, const struct mkfs *fs, const struct arm_hooks *h,
 			   const struct screen *screen, const struct iommu_desc *iommus,
 			   size_t nets)
 {
 	struct host_tree ht;
+	struct range low;
 	void *dtbo;
 	size_t len;
+	bool has_low;
 	int tx, ret;
 
 	ret = build_host_tree(cfg, h, machine, iommus, &ht);
 	if (ret)
 		return ret;
-	ret = dt_build_instance_create(name, &cfg->cpus, cfg->memory, &cfg->devices,
-				       &ht, screen, nets, &dtbo, &len);
+	has_low = pool_low_range(cfg, fs, h, &low);
+	ret = dt_build_instance_create(name, &cfg->cpus, cfg->memory, has_low ? &low : NULL,
+				       &cfg->devices, &ht, screen, nets, &dtbo, &len);
 	host_tree_free(&ht);
 	if (ret)
 		return ret;

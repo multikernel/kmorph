@@ -26,7 +26,7 @@ static void instance_create_carries_cpus_and_memory(void)
 	size_t len;
 	int op, res;
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 4ULL << 30, NULL, NULL, NULL, 0,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 4ULL << 30, NULL, NULL, NULL, NULL, 0,
 					  &dtbo, &len), 0);
 	CHECK_EQ(fdtutil_check(dtbo, len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
@@ -50,7 +50,7 @@ static void instance_create_adds_devices_in_a_second_fragment(void)
 	size_t len;
 	int frag, ov, op, item;
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, &devices, NULL, NULL, 0,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, &devices, NULL, NULL, 0,
 					  &dtbo, &len), 0);
 	CHECK_EQ(fdtutil_check(dtbo, len), 0);
 	frag = fdt_path_offset(dtbo, "/fragment@1");
@@ -74,7 +74,7 @@ static void instance_create_asks_for_virtio_nets(void)
 	size_t len;
 	int op, res, virtio, net;
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, 2,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, NULL, 2,
 					  &dtbo, &len), 0);
 	CHECK_EQ(fdtutil_check(dtbo, len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
@@ -87,7 +87,7 @@ static void instance_create_asks_for_virtio_nets(void)
 	CHECK_EQ(fdt32_to_cpu(*(const fdt32_t *)fdt_getprop(dtbo, net, "queues", NULL)), 2);
 	free(dtbo);
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, 0,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, NULL, 0,
 					  &dtbo, &len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
 	res = fdt_subnode_offset(dtbo, op, "resources");
@@ -105,7 +105,7 @@ static void instance_create_carries_the_host_tree_in_chosen(void)
 	int op, chosen, node, mem;
 
 	rangeset_add(&ht.ram, 0x100000, 0x7ff00000);
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, &ht, NULL, 0,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, &ht, NULL, 0,
 					  &dtbo, &len), 0);
 	CHECK_EQ(fdtutil_check(dtbo, len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
@@ -119,7 +119,7 @@ static void instance_create_carries_the_host_tree_in_chosen(void)
 	free(dtbo);
 	rangeset_free(&ht.ram);
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, 0,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, NULL, 0,
 					  &dtbo, &len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
 	chosen = fdt_subnode_offset(dtbo, op, "chosen");
@@ -135,7 +135,7 @@ static void instance_create_asks_for_a_message_ring(void)
 	size_t len;
 	int op, chosen, plen = -1;
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, 0,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL, NULL, 0,
 					  &dtbo, &len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
 	chosen = fdt_subnode_offset(dtbo, op, "chosen");
@@ -154,7 +154,7 @@ static void instance_create_carries_the_screen_in_chosen(void)
 	size_t len;
 	int op, chosen, node;
 
-	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL,
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, NULL, NULL, NULL,
 					  &screen, 0, &dtbo, &len), 0);
 	op = overlay_node(dtbo, "/instances", "instance-create");
 	chosen = fdt_subnode_offset(dtbo, op, "chosen");
@@ -335,11 +335,13 @@ static void pool_baseline_claims_kept_memory_and_grows_by_the_rest(void)
 	uint64_t ids[] = { 3 };
 	struct cpulist cpus = { ids, 1 };
 	struct range claim = { 0x40000000, 0x10000000 };
+	struct range two[] = { { 0x140000000, 0x8000000 }, { 0xf0000000, 0x4000000 } };
+	struct rangelist one_claim = { &claim, 1 }, claims = { two, 2 };
 	void *dtb;
 	size_t len;
 	int res, mem;
 
-	CHECK_EQ(dt_build_pool_baseline(&cpus, 0x18000000, &claim, NULL, &dtb, &len), 0);
+	CHECK_EQ(dt_build_pool_baseline(&cpus, 0x18000000, &one_claim, NULL, &dtb, &len), 0);
 	res = fdt_path_offset(dtb, "/resources");
 	mem = fdt_subnode_offset(dtb, res, "memory@0");
 	CHECK_EQ(fdt_test_get_u64(dtb, mem, "reg", 0), 0x40000000);
@@ -349,10 +351,46 @@ static void pool_baseline_claims_kept_memory_and_grows_by_the_rest(void)
 	CHECK_EQ(fdt_test_get_u64(dtb, mem, "size", 0), 0x8000000);
 	free(dtb);
 
-	CHECK_EQ(dt_build_pool_baseline(&cpus, 0x10000000, &claim, NULL, &dtb, &len), 0);
+	CHECK_EQ(dt_build_pool_baseline(&cpus, 0x10000000, &one_claim, NULL, &dtb, &len), 0);
 	res = fdt_path_offset(dtb, "/resources");
 	CHECK(fdt_subnode_offset(dtb, res, "memory@1") < 0);
 	free(dtb);
+
+	CHECK_EQ(dt_build_pool_baseline(&cpus, 0xc400000, &claims, NULL, &dtb, &len), 0);
+	res = fdt_path_offset(dtb, "/resources");
+	mem = fdt_subnode_offset(dtb, res, "memory@1");
+	CHECK_EQ(fdt_test_get_u64(dtb, mem, "reg", 0), 0xf0000000);
+	mem = fdt_subnode_offset(dtb, res, "memory@2");
+	CHECK_EQ(fdt_test_get_u64(dtb, mem, "size", 0), 0x400000);
+	free(dtb);
+}
+
+static void an_instance_is_given_its_low_memory_by_address(void)
+{
+	const char *pci[] = { "0000:09:00.0" };
+	struct strlist devices = { (char **)pci, 1 };
+	uint64_t ids[] = { 4 };
+	struct cpulist cpus = { ids, 1 };
+	struct range low = { 0xf0000000, 0x4000000 };
+	void *dtbo;
+	size_t len;
+	int node;
+
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, &low, &devices, NULL,
+					  NULL, 0, &dtbo, &len), 0);
+	node = fdt_path_offset(dtbo, "/fragment@0/__overlay__/instance-create/resources");
+	CHECK_EQ(fdt_test_get_u64(dtbo, node, "memory-bytes", 0), (1ULL << 30) - 0x4000000);
+	node = fdt_path_offset(dtbo, "/fragment@1");
+	CHECK_STREQ(fdt_getprop(dtbo, node, "target-path", NULL), "/instances/successor");
+	node = fdt_path_offset(dtbo, "/fragment@1/__overlay__/memory-add/memory@0");
+	CHECK_EQ(fdt_test_get_u64(dtbo, node, "reg", 0), 0xf0000000);
+	CHECK_EQ(fdt_test_get_u64(dtbo, node, "reg", 1), 0x4000000);
+	CHECK(fdt_path_offset(dtbo, "/fragment@2/__overlay__/device-add/pci@0") >= 0);
+	free(dtbo);
+
+	low.size = 1ULL << 30;
+	CHECK_EQ(dt_build_instance_create("successor", &cpus, 1ULL << 30, &low, NULL, NULL,
+					  NULL, 0, &dtbo, &len), -EINVAL);
 }
 
 static void foreign_baseline_names_takeable_by_reg(void)
@@ -494,6 +532,7 @@ TEST_MAIN({
 	RUN(iommu_add_takes_over_one_unit);
 	RUN(pool_baseline_requests_own_resources_by_size);
 	RUN(pool_baseline_claims_kept_memory_and_grows_by_the_rest);
+	RUN(an_instance_is_given_its_low_memory_by_address);
 	RUN(foreign_baseline_names_takeable_by_reg);
 	RUN(pool_view_reports_free_cpus_and_bytes);
 	RUN(pool_view_treats_a_chunkless_tree_as_no_pool);

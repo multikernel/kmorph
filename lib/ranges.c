@@ -141,6 +141,26 @@ int rangeset_align(const struct rangeset *s, uint64_t block, struct rangeset *ou
 	return 0;
 }
 
+bool rangeset_highest(const struct rangeset *s, uint64_t limit, uint64_t size,
+		      uint64_t align, struct range *out)
+{
+	size_t i;
+
+	for (i = s->count; i-- > 0;) {
+		uint64_t end = s->r[i].base + s->r[i].size;
+
+		if (end > limit)
+			end = limit;
+		if (end < size)
+			continue;
+		out->base = (end - size) / align * align;
+		out->size = size;
+		if (out->base >= s->r[i].base)
+			return true;
+	}
+	return false;
+}
+
 bool rangeset_contains(const struct rangeset *s, uint64_t base, uint64_t size)
 {
 	size_t i;
