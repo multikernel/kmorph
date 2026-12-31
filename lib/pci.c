@@ -115,6 +115,11 @@ bool pci_is_bridge(const struct pci_ids *d)
 	return d->class >> 16 == 0x06;
 }
 
+bool pci_is_iommu(const struct pci_ids *d)
+{
+	return d->class >> 8 == 0x0806;
+}
+
 static int read_link_name(const char *sysfs_root, const char *pci_id, const char *link,
 			  char *name, size_t size)
 {

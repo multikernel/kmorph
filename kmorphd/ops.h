@@ -44,7 +44,7 @@ struct ops {
 	struct mkfs fs;
 	struct self_info self;
 	struct host_tree host;
-	struct rangelist iommus;	/* the host's VT-d units, claimed once its DMA is stopped */
+	struct rangelist iommus;	/* the host's SMMUs, claimed once its DMA is stopped */
 	struct cpulist faulty_cpus;	/* named in the kernel's faults node */
 	struct takeable takeable;
 	struct rangeset adoptable;	/* takeable memory the kernel can hot-add */
@@ -55,6 +55,7 @@ struct ops {
 	const struct pci_ids **undriven;	/* those it drove that no driver has bound yet */
 	size_t undriven_count;
 	size_t devices_adopted;
+	bool drivers_held;		/* the PCI bus probes no driver */
 	struct netsnap own_network;	/* the NICs the successor had before the fence */
 };
 

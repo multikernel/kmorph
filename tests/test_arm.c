@@ -16,11 +16,11 @@
 #include "arm.h"
 
 static char sysfs[] = "/tmp/kmorph-test-arm-XXXXXX";
-static char iort_path[600], dmar_path[600], ivrs_path[600], fdt_path[600];
+static char iort_path[600], fdt_path[600];
 static char pci_root[600], block_size[600], madt_path[600], iomem_path[600], dt_cpus[600];
 static char vmcoreinfo_path[600], cpu_root[600], kcore_path[600];
 static char image_path[600], login_path[600], class_root[600], usb_root[600];
-static char own_host_tree[600], own_cmdline[600], mountinfo_path[600];
+static char own_host_tree[600], own_cmdline[600], boot_params[600], mountinfo_path[600];
 
 struct calls {
 	char seq[32];
@@ -143,8 +143,6 @@ static const struct arm_hooks hooks = {
 	.block_size_path = block_size,
 	.madt_path = madt_path,
 	.iort_path = iort_path,
-	.dmar_path = dmar_path,
-	.ivrs_path = ivrs_path,
 	.fdt_path = fdt_path,
 	.iomem_path = iomem_path,
 	.vmcoreinfo_path = vmcoreinfo_path,
@@ -153,6 +151,7 @@ static const struct arm_hooks hooks = {
 	.load_image = fake_load_image,
 	.class_root = class_root,
 	.cmdline_path = own_cmdline,
+	.boot_params_path = boot_params,
 	.usb_root = usb_root,
 	.own_host_tree = own_host_tree,
 	.dt_cpus = dt_cpus,
@@ -457,6 +456,22 @@ static void dump_config_relaxes_the_successors_devmem(void)
 	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
 	CHECK_STREQ(calls.cmdline, "iomem=relaxed quiet");
 	config_free(&cfg);
+}
+
+static void an_x86_successor_can_start_acpi(void)
+{
+	struct mkfs fs = { sysfs };
+	char err[64];
+
+	setup();
+	CHECK_EQ(file_write(boot_params, "", 1), 0);
+	config_free(&cfg);
+	config_parse("cpus = 1\nmemory = 1GB\nkernel = /boot/vmlinuz\ncmdline = quiet\n",
+		     &cfg, err, sizeof(err));
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &hooks), 0);
+	CHECK_STREQ(calls.cmdline, "quiet retain_initmem acpi_no_memhotplug");
+	config_free(&cfg);
+	unlink(boot_params);
 }
 
 static void arm_passes_devices_to_the_instance(void)
@@ -1496,52 +1511,19 @@ static void arm_refuses_an_smmu_the_firmware_does_not_describe(void)
 	unlink(iort_path);
 }
 
-static void arm_describes_the_vtd_units_of_an_intel_machine(void)
+static void arm_leaves_the_iommus_of_x86_to_the_successor(void)
 {
-	struct acpi_table t;
 	void *dtbo;
 	size_t len;
-	int ht, pci, n;
+	int ht;
 
-	acpi_begin(&t, "DMAR", 48);
-	dmar_unit(&t, 1, 0, 0, 0xfed90000);
-	CHECK_EQ(file_write(dmar_path, t.b, t.len), 0);
+	CHECK_EQ(arm_behind("", "ivhd0", "DMA-FQ\n"), 0);
 	CHECK_EQ(arm_behind("", "dmar0", "DMA-FQ\n"), 0);
-	unlink(dmar_path);
 	dtbo = read_blob("overlays/new", &len);
 	ht = chosen_host_tree(dtbo);
-	CHECK(fdt_subnode_offset(dtbo, ht, "iommu@fed90000") >= 0);
-	pci = fdt_subnode_offset(dtbo, ht, "pci@0");
-	CHECK(pci >= 0);
-	CHECK(fdt_getprop(dtbo, pci, "iommu-map", &n) && n >= 16);
+	CHECK(ht >= 0);
+	CHECK(fdt_subnode_offset(dtbo, ht, "iommu") < 0);
 	free(dtbo);
-
-	CHECK_EQ(arm_behind("", "dmar0", "DMA-FQ\n"), -ENOENT);
-	CHECK_STREQ(calls.seq, "");
-}
-
-static void arm_passes_on_the_ivrs_of_an_amd_machine(void)
-{
-	struct acpi_table t;
-	const void *ivrs;
-	void *dtbo;
-	size_t len;
-	int node, n;
-
-	acpi_begin(&t, "IVRS", 48);
-	ivrs_block(&t, 0x11, 40, 0xfedc0000);
-	CHECK_EQ(file_write(ivrs_path, t.b, t.len), 0);
-	CHECK_EQ(arm_behind("", "ivhd0", "DMA-FQ\n"), 0);
-	unlink(ivrs_path);
-	dtbo = read_blob("overlays/new", &len);
-	node = fdt_subnode_offset(dtbo, chosen_host_tree(dtbo), "iommu@fedc0000");
-	CHECK(node >= 0);
-	ivrs = fdt_getprop(dtbo, node, "multikernel,ivrs", &n);
-	CHECK(ivrs && n == (int)t.len && !memcmp(ivrs, t.b, t.len));
-	free(dtbo);
-
-	CHECK_EQ(arm_behind("", "ivhd0", "DMA-FQ\n"), -ENOENT);
-	CHECK_STREQ(calls.seq, "");
 }
 
 static void a_passthrough_iommu_matters_only_to_a_lent_device(void)
@@ -1897,8 +1879,6 @@ TEST_MAIN({
 	snprintf(block_size, sizeof(block_size), "%s/block_size_bytes", sysfs);
 	snprintf(madt_path, sizeof(madt_path), "%s/APIC", sysfs);
 	snprintf(iort_path, sizeof(iort_path), "%s/IORT", sysfs);
-	snprintf(dmar_path, sizeof(dmar_path), "%s/DMAR", sysfs);
-	snprintf(ivrs_path, sizeof(ivrs_path), "%s/IVRS", sysfs);
 	snprintf(fdt_path, sizeof(fdt_path), "%s/fdt", sysfs);
 	snprintf(iomem_path, sizeof(iomem_path), "%s/iomem", sysfs);
 	snprintf(vmcoreinfo_path, sizeof(vmcoreinfo_path), "%s/vmcoreinfo", sysfs);
@@ -1910,6 +1890,7 @@ TEST_MAIN({
 	snprintf(usb_root, sizeof(usb_root), "%s/usb", sysfs);
 	snprintf(own_host_tree, sizeof(own_host_tree), "%s/host-tree", sysfs);
 	snprintf(own_cmdline, sizeof(own_cmdline), "%s/cmdline", sysfs);
+	snprintf(boot_params, sizeof(boot_params), "%s/boot_params", sysfs);
 	snprintf(dt_cpus, sizeof(dt_cpus), "%s/dtcpus", sysfs);
 	snprintf(mountinfo_path, sizeof(mountinfo_path), "%s/mountinfo", sysfs);
 	mkdir(cpu_root, 0755);
@@ -1919,6 +1900,7 @@ TEST_MAIN({
 	RUN(the_operator_says_which_daxfs_to_keep);
 	RUN(a_named_daxfs_that_cannot_be_kept_fails_the_arm);
 	RUN(dump_config_relaxes_the_successors_devmem);
+	RUN(an_x86_successor_can_start_acpi);
 	RUN(arm_passes_devices_to_the_instance);
 	RUN(arm_hands_over_a_host_tree_from_firmware_and_sysfs);
 	RUN(arm_records_the_crash_layout_in_the_host_tree);
@@ -1956,8 +1938,7 @@ TEST_MAIN({
 	RUN(arm_refuses_an_iommu_no_successor_can_take_over);
 	RUN(arm_describes_the_smmu_in_the_host_tree);
 	RUN(arm_refuses_an_smmu_the_firmware_does_not_describe);
-	RUN(arm_describes_the_vtd_units_of_an_intel_machine);
-	RUN(arm_passes_on_the_ivrs_of_an_amd_machine);
+	RUN(arm_leaves_the_iommus_of_x86_to_the_successor);
 	RUN(a_passthrough_iommu_matters_only_to_a_lent_device);
 	RUN(missing_pool_devices_are_added_by_overlay);
 	RUN(arm_uses_the_configured_initrd_over_the_default);

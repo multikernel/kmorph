@@ -73,8 +73,6 @@ const struct arm_hooks arm_default_hooks = {
 	.block_size_path = MEMORY_BLOCK_SIZE_PATH,
 	.madt_path = MADT_PATH,
 	.iort_path = IORT_PATH,
-	.dmar_path = DMAR_PATH,
-	.ivrs_path = IVRS_PATH,
 	.fdt_path = FDT_PATH,
 	.iomem_path = IOMEM_PATH,
 	.vmcoreinfo_path = VMCOREINFO_PATH,
@@ -83,6 +81,7 @@ const struct arm_hooks arm_default_hooks = {
 	.load_image = image_load,
 	.class_root = DEVNAME_CLASS_ROOT,
 	.cmdline_path = "/proc/cmdline",
+	.boot_params_path = "/sys/kernel/boot_params/data",
 	.usb_root = DEVNAME_USB_ROOT,
 	.own_host_tree = HOST_TREE_DIR,
 	.dt_cpus = DEVTREE_CPUS,
@@ -152,16 +151,15 @@ static bool iommu_takeable(const char *name)
 	return false;
 }
 
-/* The successor learns of an IOMMU this kernel drives; false if the firmware does not tell */
+/*
+ * The successor learns of an SMMU this kernel drives; false if the firmware
+ * does not tell. It finds the others by itself.
+ */
 static bool use_iommu(struct iommu_desc *d, const char *name)
 {
 	/* The kernel names an SMMU by its address */
 	if (!strncmp(name, SMMU_V3_PREFIX, strlen(SMMU_V3_PREFIX)))
 		return iommu_desc_use(d, strtoull(name + strlen(SMMU_V3_PREFIX), NULL, 16));
-	if (!strncmp(name, VTD_PREFIX, strlen(VTD_PREFIX)))
-		return iommu_desc_has_vtd(d);
-	if (!strncmp(name, AMD_VI_PREFIX, strlen(AMD_VI_PREFIX)))
-		return iommu_desc_use_amd(d);
 	return true;
 }
 
@@ -177,18 +175,7 @@ static int read_iommus(const struct arm_hooks *h, struct iommu_desc *d)
 	if (ret) {
 		log_err("cannot tell the SMMUs and ITSes from %s: %s",
 			acpi ? h->iort_path : h->fdt_path, strerror(-ret));
-		return ret;
 	}
-	if (!acpi)
-		return 0;
-	ret = iommu_read_dmar(h->dmar_path, h->pci_root, d);
-	if (ret) {
-		log_err("cannot tell the IOMMUs from %s: %s", h->dmar_path, strerror(-ret));
-		return ret;
-	}
-	ret = iommu_read_ivrs(h->ivrs_path, d);
-	if (ret)
-		log_err("cannot read %s: %s", h->ivrs_path, strerror(-ret));
 	return ret;
 }
 
@@ -853,6 +840,21 @@ static int add_daxfs(struct cmdline *line, const struct daxmounts *dax)
 	return ret;
 }
 
+/*
+ * An x86 successor starts ACPI when it takes over, with init code. ACPI must
+ * not add the machine's memory: kmorphd moves it. Only x86 kernels have
+ * boot_params.
+ */
+static int add_late_acpi(struct cmdline *line, const char *boot_params_path)
+{
+	int ret;
+
+	if (access(boot_params_path, F_OK))
+		return 0;
+	ret = cmdline_add(line, "retain_initmem");
+	return ret ? ret : cmdline_add(line, "acpi_no_memhotplug");
+}
+
 static int successor_cmdline(const struct kmorph_config *cfg, const struct arm_hooks *h,
 			     const char *earlycon, const struct daxmounts *dax, char **out)
 {
@@ -882,6 +884,8 @@ static int successor_cmdline(const struct kmorph_config *cfg, const struct arm_h
 		ret = cmdline_add(&line, DUMP_CMDLINE_PARAM);
 	if (!ret)
 		ret = add_daxfs(&line, dax);
+	if (!ret)
+		ret = add_late_acpi(&line, h->boot_params_path);
 	*out = NULL;
 	if (!ret && line.count && !(*out = cmdline_join(&line)))
 		ret = -ENOMEM;

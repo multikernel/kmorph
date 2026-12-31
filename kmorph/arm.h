@@ -26,8 +26,6 @@ struct arm_hooks {
 	const char *block_size_path;	/* memory block size, hex */
 	const char *madt_path;		/* ACPI MADT, for the machine CPU list */
 	const char *iort_path;		/* ACPI IORT, for the SMMUs and ITSes */
-	const char *dmar_path;		/* ACPI DMAR, for Intel's IOMMUs */
-	const char *ivrs_path;		/* ACPI IVRS, for AMD's IOMMUs */
 	const char *fdt_path;		/* the tree this kernel booted from, for them without ACPI */
 	const char *iomem_path;		/* /proc/iomem, for the machine RAM map */
 	const char *vmcoreinfo_path;	/* /sys/kernel/vmcoreinfo */
@@ -37,6 +35,7 @@ struct arm_hooks {
 	int (*load_image)(const char *kernel, void **image, size_t *len);
 	const char *class_root;		/* /sys/class, to resolve device names */
 	const char *cmdline_path;	/* /proc/cmdline, for the earlycon this kernel booted with */
+	const char *boot_params_path;	/* only x86 kernels have it */
 	const char *usb_root;		/* /sys/bus/usb/devices, for usbN names */
 	const char *own_host_tree;	/* the host tree this kernel booted with, if a spawn */
 	const char *dt_cpus;		/* the firmware tree's /cpus, without ACPI */

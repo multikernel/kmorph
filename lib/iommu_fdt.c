@@ -85,10 +85,7 @@ static bool is_coherent(const void *fdt, int node)
 
 static int add_unit(const void *fdt, int node, struct iommu_units *units, size_t *index)
 {
-	bool vtd = !fdt_node_check_compatible(fdt, node, VTD_COMPATIBLE);
 	struct iommu_unit u = {
-		.kind = vtd ? IOMMU_VTD : IOMMU_SMMU_V3,
-		.in_use = vtd,
 		.coherent = is_coherent(fdt, node),
 		.broken_prefetch = fdt_getprop(fdt, node, "hisilicon,broken-prefetch-cmd", NULL),
 		.broken_page1 = fdt_getprop(fdt, node, "cavium,cn9900-broken-page1-regspace",
@@ -184,8 +181,6 @@ static int read_pci(const void *fdt, int node, struct iommu_desc *d, bool *unnum
 	if (!p)
 		return -ENOMEM;
 	ret = read_map(fdt, node, "iommu-map", SMMU_V3_COMPATIBLE, &d->units, &p->iommu);
-	if (!ret)
-		ret = read_map(fdt, node, "iommu-map", VTD_COMPATIBLE, &d->units, &p->iommu);
 	if (!ret && fdt_getprop(fdt, node, "msi-map", NULL))
 		ret = read_map(fdt, node, "msi-map", "arm,gic-v3-its", &d->itses, &p->msi);
 	else if (!ret)
@@ -193,14 +188,6 @@ static int read_pci(const void *fdt, int node, struct iommu_desc *d, bool *unnum
 	read_mask(fdt, node, "iommu-map-mask", &p->iommu);
 	read_mask(fdt, node, "msi-map-mask", &p->msi);
 	return ret;
-}
-
-static int read_amd(const void *fdt, struct iommu_desc *d)
-{
-	int len, node = fdt_node_offset_by_compatible(fdt, -1, AMD_VI_COMPATIBLE);
-	const void *ivrs = node < 0 ? NULL : fdt_getprop(fdt, node, AMD_VI_IVRS, &len);
-
-	return ivrs ? iommu_desc_set_ivrs(d, ivrs, len) : 0;
 }
 
 int iommu_read_fdt(const char *path, struct iommu_desc *d)
@@ -218,8 +205,6 @@ int iommu_read_fdt(const char *path, struct iommu_desc *d)
 	for (node = 0; !ret && node >= 0; node = fdt_next_node(fdt, node, NULL))
 		if (is_pci(fdt, node))
 			ret = read_pci(fdt, node, d, &unnumbered);
-	if (!ret)
-		ret = read_amd(fdt, d);
 	free(fdt);
 	for (i = 0; i < d->itses.count; i++)
 		d->itses.u[i].in_use = true;

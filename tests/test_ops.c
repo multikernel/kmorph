@@ -140,6 +140,7 @@ static void setup_env(const char *dump)
 	env.dump_pending_path = pending;
 	env.block_size_path = blocksize;
 	env.fence_fn = fake_fence;
+	fenced_count = 0;
 	env.pci_bus = pci;
 	env.reset_devices = false;
 }
@@ -188,7 +189,6 @@ static void fence_targets_the_predecessor(void)
 
 	setup_env(NULL);
 	CHECK_EQ(ops_init(&o, &env), 0);
-	fenced_count = 0;
 	CHECK_EQ(ops_fence(&o), 0);
 	CHECK_EQ(fenced_count, 1);
 	CHECK_EQ(fenced_ids[0], 0);
@@ -649,6 +649,10 @@ static void reset_devices_resets_each_before_its_driver_probes(void)
 	mkdir_rel(pci, "devices/0000:05:00.0");
 	put_rel(pci, "devices/0000:05:00.0/config", config, sizeof(config));
 
+	CHECK_EQ(ops_fence(&o), 0);
+	text = read_text(pci, "drivers_autoprobe");
+	CHECK_STREQ(text, "0");
+	free(text);
 	CHECK_EQ(ops_adopt_devices(&o), 0);
 	CHECK_EQ(o.devices_adopted, 2);
 	text = read_text(pci, "devices/0000:04:00.0/reset");
@@ -661,8 +665,9 @@ static void reset_devices_resets_each_before_its_driver_probes(void)
 	text = read_text(pci, "drivers_autoprobe");
 	CHECK_STREQ(text, "1");
 	free(text);
+	/* The last one is this kernel's own, which is back without a driver */
 	text = read_text(pci, "drivers_probe");
-	CHECK_STREQ(text, "0000:05:00.0");
+	CHECK_STREQ(text, "0000:09:00.0");
 	free(text);
 	ops_free(&o);
 
@@ -673,20 +678,82 @@ static void reset_devices_resets_each_before_its_driver_probes(void)
 	put_rel(pci, "drivers_probe", "", 0);
 }
 
-static void without_reset_drivers_bind_as_devices_join(void)
+static void put_live_function(const char *id)
+{
+	uint8_t config[64] = { [4] = 0x07, [5] = 0x01 };
+	char rel[128];
+
+	snprintf(rel, sizeof(rel), "devices/%s", id);
+	mkdir_rel(pci, rel);
+	snprintf(rel, sizeof(rel), "devices/%s/config", id);
+	put_rel(pci, rel, config, sizeof(config));
+}
+
+static void remove_function(const char *id)
+{
+	char rel[128];
+
+	snprintf(rel, sizeof(rel), "devices/%s/config", id);
+	remove_rel(pci, rel);
+	snprintf(rel, sizeof(rel), "devices/%s", id);
+	remove_rel(pci, rel);
+}
+
+static void without_reset_devices_are_left_as_they_are(void)
+{
+	struct ops o;
+	uint8_t *after;
+	size_t len;
+	char *text;
+
+	setup_env(NULL);
+	CHECK_EQ(ops_init(&o, &env), 0);
+	put_live_function("0000:04:00.0");
+	CHECK_EQ(ops_fence(&o), 0);
+	CHECK_EQ(ops_adopt_devices(&o), 0);
+	after = read_blob_at(pci, "devices/0000:04:00.0/config", &len);
+	CHECK_EQ(after[4], 0x07);
+	free(after);
+	text = read_text(pci, "drivers_autoprobe");
+	CHECK_STREQ(text, "1");
+	free(text);
+	ops_free(&o);
+
+	remove_function("0000:04:00.0");
+	put_rel(pci, "drivers_probe", "", 0);
+}
+
+static int failing_fence(int mk_id)
+{
+	(void)mk_id;
+	return -ETIMEDOUT;
+}
+
+static void a_failed_fence_lets_drivers_bind_again(void)
 {
 	struct ops o;
 	char *text;
 
 	setup_env(NULL);
-	put_rel(pci, "drivers_autoprobe", "untouched", 9);
+	env.fence_fn = failing_fence;
 	CHECK_EQ(ops_init(&o, &env), 0);
-	CHECK_EQ(ops_adopt_devices(&o), 0);
+	CHECK_EQ(ops_fence(&o), -ETIMEDOUT);
 	text = read_text(pci, "drivers_autoprobe");
-	CHECK_STREQ(text, "untouched");
+	CHECK_STREQ(text, "1");
 	free(text);
 	ops_free(&o);
-	put_rel(pci, "drivers_autoprobe", "1", 1);
+}
+
+static void the_iommus_of_the_machine_are_not_adopted(void)
+{
+	struct ops o;
+
+	setup_env(NULL);
+	put_host_device("0000:05:00.0", 0x080600);
+	CHECK_EQ(ops_init(&o, &env), 0);
+	CHECK_EQ(o.foreign_count, 1);
+	ops_free(&o);
+	put_host_device("0000:05:00.0", 0x020000);
 }
 
 #define HOST_DEVICES "chosen/multikernel,host-tree/devices/"
@@ -765,27 +832,6 @@ static void check_last_iommu_add(uint64_t base)
 	free(dtbo);
 }
 
-static void put_live_function(const char *id)
-{
-	uint8_t config[64] = { [4] = 0x07, [5] = 0x01 };
-	char rel[128];
-
-	snprintf(rel, sizeof(rel), "devices/%s", id);
-	mkdir_rel(pci, rel);
-	snprintf(rel, sizeof(rel), "devices/%s/config", id);
-	put_rel(pci, rel, config, sizeof(config));
-}
-
-static void remove_function(const char *id)
-{
-	char rel[128];
-
-	snprintf(rel, sizeof(rel), "devices/%s/config", id);
-	remove_rel(pci, rel);
-	snprintf(rel, sizeof(rel), "devices/%s", id);
-	remove_rel(pci, rel);
-}
-
 /*
  * The dead host's IOMMU would translate the successor's DMA through the
  * host's page tables, so the successor claims it once nothing the host
@@ -804,6 +850,7 @@ static void quiesced_devices_let_the_successor_claim_the_iommu(void)
 	put_live_function("0000:04:00.0");
 	put_live_function("0000:05:00.0");
 
+	CHECK_EQ(ops_fence(&o), 0);
 	CHECK_EQ(ops_adopt_devices(&o), 0);
 	after = read_blob_at(pci, "devices/0000:04:00.0/config", &len);
 	CHECK_EQ(after[4], 0x03);
@@ -812,8 +859,9 @@ static void quiesced_devices_let_the_successor_claim_the_iommu(void)
 	text = read_text(pci, "drivers_autoprobe");
 	CHECK_STREQ(text, "1");
 	free(text);
+	/* The last one is this kernel's own, which is back without a driver */
 	text = read_text(pci, "drivers_probe");
-	CHECK_STREQ(text, "0000:05:00.0");
+	CHECK_STREQ(text, "0000:09:00.0");
 	free(text);
 	ops_free(&o);
 
@@ -832,6 +880,7 @@ static void the_host_keeps_the_iommu_while_a_device_is_not_adopted(void)
 	put_host_iommu(0xfed90000);
 	put_rel(sysfs, "overlays/tx_1/status", "failed\n", 7);
 	CHECK_EQ(ops_init(&o, &env), 0);
+	CHECK_EQ(ops_fence(&o), 0);
 	CHECK(ops_adopt_devices(&o) < 0);
 	check_last_device_add("0000:05:00.0");
 	text = read_text(pci, "drivers_autoprobe");
@@ -861,6 +910,7 @@ static void no_driver_is_probed_behind_an_iommu_left_to_the_host(void)
 	mkdir_rel(pci, "devices/0000:04:00.0");
 	put_live_function("0000:05:00.0");
 
+	CHECK_EQ(ops_fence(&o), 0);
 	CHECK(ops_adopt_devices(&o) < 0);
 	CHECK_EQ(o.devices_adopted, 2);
 	check_last_device_add("0000:05:00.0");
@@ -910,7 +960,9 @@ TEST_MAIN({
 	RUN(the_successors_own_nic_gets_its_addresses_back);
 	RUN(reset_devices_resets_each_before_its_driver_probes);
 	RUN(adopt_leaves_out_cpus_named_faulty);
-	RUN(without_reset_drivers_bind_as_devices_join);
+	RUN(without_reset_devices_are_left_as_they_are);
+	RUN(a_failed_fence_lets_drivers_bind_again);
+	RUN(the_iommus_of_the_machine_are_not_adopted);
 	RUN(devices_the_predecessor_drove_are_watched_until_bound);
 	RUN(quiesced_devices_let_the_successor_claim_the_iommu);
 	RUN(the_host_keeps_the_iommu_while_a_device_is_not_adopted);

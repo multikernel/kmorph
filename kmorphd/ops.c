@@ -20,8 +20,9 @@
 
 /*
  * Every function of the machine this kernel was not booted with, but
- * bridges: an adopted function sits on a root bus of its own, so there is
- * nothing for a bridge to bridge.
+ * bridges and IOMMUs. An x86 kernel finds these by itself and has them in
+ * use when the fence returns, and elsewhere an adopted function sits on a
+ * root bus of its own, with nothing to bridge.
  */
 static int list_foreign(struct ops *o)
 {
@@ -36,7 +37,7 @@ static int list_foreign(struct ops *o)
 		const struct pci_ids *d = &o->host.devices.devs[i];
 
 		snprintf(path, sizeof(path), "%s/devices/%s", o->env.pci_bus, d->id);
-		if (!pci_is_bridge(d) && access(path, F_OK))
+		if (!pci_is_bridge(d) && !pci_is_iommu(d) && access(path, F_OK))
 			o->foreign[o->foreign_count++] = d;
 	}
 	return 0;
@@ -132,15 +133,39 @@ static void note_own_network(struct ops *o)
 		log_warn("network: cannot read the successor's own interfaces: %s", strerror(-ret));
 }
 
+static void hold_drivers(struct ops *o)
+{
+	int ret = pci_set_autoprobe(o->env.pci_bus, false);
+
+	if (ret)
+		log_err("cannot hold off drivers on %s: %s", o->env.pci_bus, strerror(-ret));
+	o->drivers_held = !ret;
+}
+
+static int release_drivers(struct ops *o)
+{
+	int ret = o->drivers_held ? pci_set_autoprobe(o->env.pci_bus, true) : 0;
+
+	if (ret)
+		log_err("drivers left held off on %s: %s", o->env.pci_bus, strerror(-ret));
+	else
+		o->drivers_held = false;
+	return ret;
+}
+
+/* An x86 kernel finds the predecessor's devices before the fence returns. */
 int ops_fence(struct ops *o)
 {
 	int ret;
 
 	note_own_network(o);
+	hold_drivers(o);
 	ret = o->env.fence_fn(MK_ID_PREDECESSOR);
 
-	if (ret)
+	if (ret) {
 		log_err("fence of the predecessor failed: %s", strerror(-ret));
+		release_drivers(o);
+	}
 	return ret;
 }
 
@@ -410,9 +435,43 @@ static bool claim_iommus(struct ops *o, bool all_quiet)
 	return claimed == units->count;
 }
 
+static bool has_driver(const struct ops *o, const struct pci_ids *d)
+{
+	char root[PATH_MAX], driver[32];
+
+	snprintf(root, sizeof(root), "%s/devices", o->env.pci_bus);
+	return !pci_driver_name(root, d->id, driver, sizeof(driver));
+}
+
+/*
+ * The predecessor's devices, and on x86 also the bridges and this kernel's
+ * own devices, which came back in their place below these.
+ */
+static int probe_drivers(struct ops *o)
+{
+	int first = 0, ret;
+	size_t i;
+
+	for (i = 0; i < o->host.devices.count; i++) {
+		const struct pci_ids *d = &o->host.devices.devs[i];
+		char path[PATH_MAX];
+
+		snprintf(path, sizeof(path), "%s/devices/%s", o->env.pci_bus, d->id);
+		if (access(path, F_OK) || has_driver(o, d))
+			continue;
+		ret = pci_probe_driver(o->env.pci_bus, d->id);
+		if (!ret)
+			continue;
+		log_warn("no driver probed for %s: %s", d->id, strerror(-ret));
+		if (!first)
+			first = ret;
+	}
+	return first;
+}
+
 /*
  * A device that cannot be taken leaves the others and the takeover to go
- * on. The bus probes no driver while the devices join, so each driver
+ * on. The bus has probed no driver since before the fence, so each driver
  * meets its device reset or quiesced rather than as the crash left it,
  * and behind IOMMUs the successor drives.
  *
@@ -426,17 +485,10 @@ int ops_adopt_devices(struct ops *o)
 {
 	const char **adopted = calloc(o->foreign_count + 1, sizeof(*adopted));
 	size_t iommus = o->iommus.count, counts[3] = { 0 }, i;
-	bool hold;
 	int first = 0, ret;
 
 	if (!adopted)
 		return -ENOMEM;
-	hold = o->env.reset_devices || iommus;
-	if (hold && pci_set_autoprobe(o->env.pci_bus, false)) {
-		log_err("cannot hold off drivers on %s; adopting devices as they are",
-			o->env.pci_bus);
-		hold = false;
-	}
 	for (i = 0; i < o->foreign_count; i++) {
 		ret = adopt_device(o, o->foreign[i]->id);
 		if (ret && !first)
@@ -444,14 +496,17 @@ int ops_adopt_devices(struct ops *o)
 		if (!ret)
 			adopted[o->devices_adopted++] = o->foreign[i]->id;
 	}
-	if (!hold) {
+	/* A device that may have a driver is not to be reset under it */
+	if (!o->drivers_held) {
 		log_info("adopted %zu devices", o->devices_adopted);
 		if (iommus && !claim_iommus(o, false) && !first)
 			first = -EIO;
 		goto out;
 	}
 
-	reset_devices(o->env.pci_bus, adopted, o->devices_adopted, o->env.reset_devices, counts);
+	if (o->env.reset_devices || iommus)
+		reset_devices(o->env.pci_bus, adopted, o->devices_adopted, o->env.reset_devices,
+			      counts);
 	if (iommus && !claim_iommus(o, !first && !counts[DEVICE_LIVE])) {
 		log_err("%zu adopted devices left without a driver on %s",
 			o->devices_adopted, o->env.pci_bus);
@@ -459,33 +514,17 @@ int ops_adopt_devices(struct ops *o)
 			first = -EIO;
 		goto out;
 	}
-	ret = pci_set_autoprobe(o->env.pci_bus, true);
-	if (ret) {
-		log_err("drivers left held off on %s: %s", o->env.pci_bus, strerror(-ret));
-		if (!first)
-			first = ret;
-	}
-	for (i = 0; i < o->devices_adopted; i++) {
-		ret = pci_probe_driver(o->env.pci_bus, adopted[i]);
-		if (ret) {
-			log_warn("no driver probed for %s: %s", adopted[i], strerror(-ret));
-			if (!first)
-				first = ret;
-		}
-	}
+	ret = release_drivers(o);
+	if (ret && !first)
+		first = ret;
+	ret = probe_drivers(o);
+	if (ret && !first)
+		first = ret;
 	log_info("adopted %zu devices: %zu reset, %zu quiesced", o->devices_adopted,
 		 counts[DEVICE_RESET], counts[DEVICE_QUIESCED]);
 out:
 	free(adopted);
 	return first;
-}
-
-static bool has_driver(const struct ops *o, const struct pci_ids *d)
-{
-	char root[PATH_MAX], driver[32];
-
-	snprintf(root, sizeof(root), "%s/devices", o->env.pci_bus);
-	return !pci_driver_name(root, d->id, driver, sizeof(driver));
 }
 
 bool ops_update_undriven(struct ops *o)

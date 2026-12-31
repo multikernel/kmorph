@@ -242,7 +242,7 @@ else has a default. `kmorph.conf.example` lists every key.
 | `memory` | | Memory for the successor, e.g. `128MB`, `4GB`. |
 | `kernel` | | Kernel image: an ELF vmlinux, or a bzImage from which the vmlinux is extracted; an Image on arm64. |
 | `initrd` | | An image of the operator's own, loaded as it is in place of the one kmorph builds. See [The successor image](#the-successor-image). |
-| `cmdline` | | Parameters for the successor on top of what it inherits of this kernel's command line: the root file system and init (`root`, `rootfstype`, `rootflags`, `ro`, `rw`, `init`, `rd.*`, `ip`, `nfsroot`), what user space reads there (`systemd.*`, `net.ifnames`, `biosdevname`), the security policy (`selinux`, `enforcing`, `apparmor`, `security`, `lsm`, `audit`) and how the IOMMUs run (`intel_iommu`, `intremap`, `iommu`, `iommu.*`). The rest describes this kernel's machine, resources and boot, which the successor's own tree describes anew; a driver option or anything else the successor needs goes here. A parameter here replaces an inherited one of the same name. With `root` in the result, kmorph adds `rd.retry`, `rd.timeout` and `rootdelay` values that keep the initramfs waiting for the root disk until 90 seconds after the takeover, or without end with `initrd`; with `console` set, an earlycon for it, see [Successor console](#successor-console); with `dump` set, `iomem=relaxed`; for every DAXFS it keeps, a `kmorph.daxfs` word, see [Files that outlive the kernel](#files-that-outlive-the-kernel). `kmorph arm` prints the result. |
+| `cmdline` | | Parameters for the successor on top of what it inherits of this kernel's command line: the root file system and init (`root`, `rootfstype`, `rootflags`, `ro`, `rw`, `init`, `rd.*`, `ip`, `nfsroot`), what user space reads there (`systemd.*`, `net.ifnames`, `biosdevname`), the security policy (`selinux`, `enforcing`, `apparmor`, `security`, `lsm`, `audit`) and how the IOMMUs run (`intel_iommu`, `intremap`, `iommu`, `iommu.*`). The rest describes this kernel's machine, resources and boot, which the successor's own tree describes anew; a driver option or anything else the successor needs goes here. A parameter here replaces an inherited one of the same name. With `root` in the result, kmorph adds `rd.retry`, `rd.timeout` and `rootdelay` values that keep the initramfs waiting for the root disk until 90 seconds after the takeover, or without end with `initrd`; with `console` set, an earlycon for it, see [Successor console](#successor-console); with `dump` set, `iomem=relaxed`; on x86, `retain_initmem` and `acpi_no_memhotplug`, with which its kernel starts ACPI at the takeover; for every DAXFS it keeps, a `kmorph.daxfs` word, see [Files that outlive the kernel](#files-that-outlive-the-kernel). `kmorph arm` prints the result. |
 | `devices` | | Devices handed to the successor, comma separated, as PCI addresses (`0000:09:00.0`) or as the names sysfs knows them by: a network interface (`enp61s0f1`), a block device (`nvme0n1`), a framebuffer (`fb0`), a USB bus (`usb1`). A name resolves to the PCI function behind it. The successor owns these from boot, a NIC to be reachable while armed for instance; it adopts every other device at the takeover. |
 | `modules` | | Kernel modules the distro image builders add to the successor image, comma separated. The vsock transport and the drivers of `devices`, of the NICs and, with `standby`, of the root disk need no mention. Ignored with `initrd`, whose image carries its own. |
 | `standby` | | systemd units the successor runs before the takeover, comma separated. See [Standby services](#standby-services). |
@@ -664,20 +664,25 @@ next successor is armed all the same. An upgrade writes no dump.
 3. **Devices.** Every PCI function the predecessor described in the host
    tree at arm time that the successor does not already own, bridges aside,
    is adopted in a transaction of its own, so one that cannot be taken
-   holds up neither the others nor the takeover. The successor's kernel
-   puts each on a root bus of its own and reaches its config space through
-   the bus's ECAM window. With `reset_devices`, kmorphd holds drivers off
-   the bus while the devices join, resets them all at once through sysfs,
-   by FLR or a power state cycle, and clears Bus Master Enable on any it
-   cannot reset, so that whatever DMA the predecessor left running stops
-   before its memory is hot-added; only then are drivers probed, each
-   meeting a clean device.
-4. **IOMMUs.** On a machine whose IOMMUs still translate DMA through the
-   dead host's page tables, kmorphd holds drivers off and clears Bus Master
-   Enable even without `reset_devices`. Once every function is taken and
-   quiet, it claims each unit described in the host tree: the
-   successor's kernel switches the unit
-   to tables of its own, with identity entries for its devices, and to the
+   holds up neither the others nor the takeover. On x86 the successor's
+   kernel has started ACPI as part of the fence, and found every function
+   behind the bridge it really is behind; one the successor was given to
+   begin with moves there too, and its driver starts anew. On arm64 the
+   kernel puts each on a root bus of its own and reaches its config space
+   through the bus's ECAM window. kmorphd holds drivers off the bus from
+   before the fence. With `reset_devices` it resets the functions all at
+   once through sysfs and clears Bus Master Enable on any it cannot reset,
+   so that whatever DMA the predecessor left running stops before its
+   memory is hot-added; only then are drivers probed, each meeting a clean
+   device.
+4. **IOMMUs.** On x86 the kernel takes the IOMMUs over in the fence, once
+   it has stopped the DMA of every function; if it cannot, no driver gets a
+   device, and the kernel log says why. On an arm64 machine whose IOMMUs
+   still translate DMA through the dead host's page tables, kmorphd clears
+   Bus Master Enable even without `reset_devices`. Once every function is
+   taken and quiet, it claims each unit described in the host tree: the
+   successor's kernel switches the unit to tables of its own, with identity
+   entries for its devices, and to the
    interrupt remapping it already kept in step with the host's. A function
    left untaken or live keeps the unit the dead host's. Unless every unit
    is claimed, no driver is probed for the adopted devices, as their
@@ -760,10 +765,9 @@ returns to load, boot, halt and fence, and vsock for liveness and requests.
    `/proc/iomem` with the pool, or the list in the kernel's own host tree,
    and the PCI inventory from sysfs. On arm64 it also describes the SMMUv3s
    and ITSes behind the PCI devices, from the ACPI IORT and MADT or the
-   device tree this kernel booted from. On Intel machines it describes the
-   IOMMUs and the functions behind each, from the ACPI DMAR and the bridges
-   in sysfs, and on AMD machines it passes on the ACPI IVRS. With `dump` set, the tree also carries a `vmcore`
-   node with where the kernel keeps its vmcoreinfo, its per-CPU crash note
+   device tree this kernel booted from; on x86 the successor's kernel reads
+   the firmware's tables itself. With `dump` set, the tree also carries a
+   `vmcore` node with where the kernel keeps its vmcoreinfo, its per-CPU crash note
    buffers and its direct map; the node also tells the predecessor kernel
    to save each CPU's registers when it stops, so the dump carries them.
    When the machine has no pool yet, a baseline written to
@@ -845,8 +849,8 @@ at growing intervals. Devices are tried once.
 
 - No automatic re-arming after a takeover, except through `kmorph.service`
   on a distro.
-- The successor has no secondary bus reset for an adopted device, only FLR
-  and power state resets; a function with neither is only quiesced.
+- On arm64 the successor has no secondary bus reset for an adopted device,
+  only FLR and power state resets; a function with neither is only quiesced.
 - Memory is adopted in whole granules; the slivers around the successor's
   own memory and the control regions stay unclaimed.
 - The dump is not filtered; makedumpfile can shrink it afterwards.

@@ -24,6 +24,7 @@ struct pci_list {
 
 int pci_read_ids(const char *sysfs_root, const char *pci_id, struct pci_ids *out);
 bool pci_is_bridge(const struct pci_ids *d);
+bool pci_is_iommu(const struct pci_ids *d);
 /* Name of the IOMMU the function is behind, -ENOENT when there is none */
 int pci_iommu_name(const char *sysfs_root, const char *pci_id, char *name, size_t size);
 /* Whether this kernel lets the function's DMA through that IOMMU untranslated */

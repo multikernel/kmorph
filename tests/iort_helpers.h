@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <string.h>
 
-/* An IORT, DMAR, IVRS or MADT under construction */
+/* An IORT or MADT under construction */
 struct acpi_table {
 	unsigned char b[1024];
 	size_t len;
@@ -35,45 +35,6 @@ static inline void madt_put_its(struct acpi_table *t, uint32_t id, uint64_t base
 	acpi_put32(t, t->len + 4, id);
 	acpi_put64(t, t->len + 8, base);
 	t->len += 20;
-	acpi_put32(t, 4, t->len);
-}
-
-/* A block of the IVRS, which for an IVHD begins with its unit's address */
-static inline void ivrs_block(struct acpi_table *t, uint8_t type, uint16_t size, uint64_t base)
-{
-	t->b[t->len] = type;
-	memcpy(t->b + t->len + 2, &size, 2);
-	acpi_put64(t, t->len + 8, base);
-	t->len += size;
-	acpi_put32(t, 4, t->len);
-}
-
-/* A unit of 4K << order; scopes are to follow */
-static inline uint32_t dmar_unit(struct acpi_table *t, uint8_t flags, uint8_t order,
-				 uint16_t segment, uint64_t base)
-{
-	uint32_t at = t->len;
-
-	t->b[at + 2] = 16;
-	t->b[at + 4] = flags;
-	t->b[at + 5] = order;
-	memcpy(t->b + at + 6, &segment, 2);
-	acpi_put64(t, at + 8, base);
-	t->len += 16;
-	acpi_put32(t, 4, t->len);
-	return at;
-}
-
-/* A scope of the last unit: n steps of device and function from the bus */
-static inline void dmar_scope(struct acpi_table *t, uint32_t unit, uint8_t type, uint8_t bus,
-			      const uint8_t *path, uint8_t n)
-{
-	t->b[t->len] = type;
-	t->b[t->len + 1] = 6 + 2 * n;
-	t->b[t->len + 5] = bus;
-	memcpy(t->b + t->len + 6, path, 2 * n);
-	t->len += 6 + 2 * n;
-	t->b[unit + 2] += 6 + 2 * n;
 	acpi_put32(t, 4, t->len);
 }
 
