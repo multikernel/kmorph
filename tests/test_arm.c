@@ -1361,6 +1361,28 @@ static void the_successor_is_given_the_low_part_of_the_pool(void)
 	check_low_part_named(1ULL << 30, false);
 }
 
+static void an_amd_iommu_needs_low_memory(void)
+{
+	struct arm_hooks h = hooks;
+	struct mkfs fs = { sysfs };
+	char ivrs[512];
+
+	setup();
+	snprintf(ivrs, sizeof(ivrs), "%s/IVRS", sysfs);
+	h.ivrs_path = ivrs;
+	CHECK_EQ(file_write(ivrs, "IVRS", 4), 0);
+	put_two_chunk_pool(0);
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &h), 0);
+
+	/* Another instance may have it */
+	setup();
+	CHECK_EQ(file_write(ivrs, "IVRS", 4), 0);
+	put_two_chunk_pool(1ULL << 30);
+	CHECK_EQ(arm_run(&cfg, "generation-1", &fs, &h), -ENOMEM);
+	config_free(&cfg);
+	unlink(ivrs);
+}
+
 static void arm_waits_for_the_dump_of_the_predecessor(void)
 {
 	struct arm_hooks h = hooks;
@@ -1932,6 +1954,7 @@ TEST_MAIN({
 	RUN(a_new_pool_has_a_part_below_4_gb);
 	RUN(a_pool_that_cannot_miss_low_memory_does_not_name_any);
 	RUN(the_successor_is_given_the_low_part_of_the_pool);
+	RUN(an_amd_iommu_needs_low_memory);
 	RUN(arm_waits_for_the_dump_of_the_predecessor);
 	RUN(a_failed_pool_keeps_the_record_of_the_kept_memory);
 	RUN(arm_refuses_a_pool_baseline_with_an_unknown_device);

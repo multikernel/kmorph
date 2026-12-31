@@ -73,6 +73,7 @@ const struct arm_hooks arm_default_hooks = {
 	.block_size_path = MEMORY_BLOCK_SIZE_PATH,
 	.madt_path = MADT_PATH,
 	.iort_path = IORT_PATH,
+	.ivrs_path = "/sys/firmware/acpi/tables/IVRS",
 	.fdt_path = FDT_PATH,
 	.iomem_path = IOMEM_PATH,
 	.vmcoreinfo_path = VMCOREINFO_PATH,
@@ -265,6 +266,16 @@ static int write_baseline(const struct kmorph_config *cfg, const struct mkfs *fs
 	return ret;
 }
 
+/*
+ * The successor switches a running AMD IOMMU to a device table of its own,
+ * which is safe only below 4 GB. Without one it has fenced this kernel and
+ * cannot use the machine.
+ */
+static bool needs_low_memory(const struct arm_hooks *h)
+{
+	return h->ivrs_path && !access(h->ivrs_path, F_OK);
+}
+
 /* Pinned pages defeat one range or another, and each try takes the kernel a while */
 #define LOW_SEARCH_MS 10000
 
@@ -301,6 +312,9 @@ static int init_pool_with_low(const struct kmorph_config *cfg, const struct mkfs
 	if (!ret)
 		log_info("%llu MB of the pool at %#llx, for the successor's 32-bit devices",
 			 (unsigned long long)low.size >> 20, (unsigned long long)low.base);
+	else if (needs_low_memory(h))
+		log_err("no %llu MB below 4 GB for the pool (%s); the successor cannot take over the AMD IOMMU without",
+			(unsigned long long)size >> 20, strerror(-ret));
 	else
 		log_warn("no %llu MB below 4 GB for the pool (%s); 32-bit devices may not work after a takeover",
 			 (unsigned long long)size >> 20, strerror(-ret));
@@ -345,7 +359,8 @@ static int init_pool(const struct kmorph_config *cfg, const struct mkfs *fs,
 	}
 	if (!claimed) {
 		ret = init_pool_with_low(cfg, fs, h, granule, &devices);
-		if (ret)
+		/* A pool without would stay, and fail the next arm as well */
+		if (ret == -ENOENT || (ret && !needs_low_memory(h)))
 			ret = write_baseline(cfg, fs, pool_bytes, NULL, &devices);
 	}
 	free(devices.devs);
@@ -578,59 +593,62 @@ static int build_host_tree(const struct kmorph_config *cfg, const struct arm_hoo
 /*
  * The part of the successor's memory to name: what a pool that is above
  * 4 GB otherwise has below it. Another instance may already sit in there,
- * and the pool's tree does not tell where.
+ * and the pool's tree does not tell where. None is named, with a size of 0,
+ * if the successor gets low memory anyway or can do without.
  */
-static bool pool_low_range(const struct kmorph_config *cfg, const struct mkfs *fs,
-			   const struct arm_hooks *h, struct range *low)
+static int pool_low_range(const struct kmorph_config *cfg, const struct mkfs *fs,
+			  const struct arm_hooks *h, struct range *low)
 {
-	bool above = false, below = false;
+	bool above = false;
 	struct pool_view pool;
 	uint64_t granule, size;
 	void *tree;
 	size_t len, i;
 	int ret;
 
+	*low = (struct range){ 0, 0 };
 	if (memory_granule(fs, h->block_size_path, &granule))
 		granule = MEMORY_BLOCK_SIZE_FALLBACK;
 	size = low_memory_size(cfg->memory, granule);
-	if (!size || mkfs_read_root_tree(fs, &tree, &len))
-		return false;
-	ret = dt_read_pool(tree, len, &pool);
-	free(tree);
+	ret = mkfs_read_root_tree(fs, &tree, &len);
+	if (!ret) {
+		ret = dt_read_pool(tree, len, &pool);
+		free(tree);
+	}
 	if (ret)
-		return false;
+		return needs_low_memory(h) ? ret : 0;
 	for (i = 0; i < pool.chunks.count; i++) {
 		const struct range *c = &pool.chunks.r[i];
 
-		if (c->base >= LOW_MEMORY_END) {
+		if (c->base >= LOW_MEMORY_END)
 			above = true;
-		} else if (c->size >= size && c->base + size <= LOW_MEMORY_END) {
-			below = true;
+		else if (c->size >= size && c->base + size <= LOW_MEMORY_END)
 			*low = (struct range){ c->base, size };
-		}
 	}
-	below = below && above && pool.free_bytes == pool.total_bytes;
+	if (!above || pool.free_bytes != pool.total_bytes)
+		low->size = 0;
 	pool_view_free(&pool);
-	return below;
+	if (above && !low->size && needs_low_memory(h)) {
+		log_err("the pool has no memory below 4 GB to give; the successor cannot take over the AMD IOMMU without");
+		return -ENOMEM;
+	}
+	return 0;
 }
 
 static int create_instance(const struct kmorph_config *cfg, const struct cpulist *machine,
 			   const char *name, const struct mkfs *fs, const struct arm_hooks *h,
 			   const struct screen *screen, const struct iommu_desc *iommus,
-			   size_t nets)
+			   const struct range *low, size_t nets)
 {
 	struct host_tree ht;
-	struct range low;
 	void *dtbo;
 	size_t len;
-	bool has_low;
 	int tx, ret;
 
 	ret = build_host_tree(cfg, h, machine, iommus, &ht);
 	if (ret)
 		return ret;
-	has_low = pool_low_range(cfg, fs, h, &low);
-	ret = dt_build_instance_create(name, &cfg->cpus, cfg->memory, has_low ? &low : NULL,
+	ret = dt_build_instance_create(name, &cfg->cpus, cfg->memory, low->size ? low : NULL,
 				       &cfg->devices, &ht, screen, nets, &dtbo, &len);
 	host_tree_free(&ht);
 	if (ret)
@@ -1226,6 +1244,7 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 	struct screen screen, *shown = NULL;
 	struct iommu_desc iommus = { 0 };
 	struct strlist devices;
+	struct range low;
 	char earlycon[128], *net_text = NULL;
 	uint32_t id;
 	int initrd_fd = -1, ret;
@@ -1285,6 +1304,9 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 	ret = ensure_pool(cfg, &machine, fs, h);
 	if (ret)
 		goto out;
+	ret = pool_low_range(cfg, fs, h, &low);
+	if (ret)
+		goto out;
 	ret = collect_daxfs(cfg, fs, h, &dax);
 	if (ret)
 		goto out;
@@ -1300,7 +1322,8 @@ int arm_run(const struct kmorph_config *cfg, const char *name, const struct mkfs
 		ret = initrd_fd;
 		goto out;
 	}
-	ret = create_instance(cfg, &machine, name, fs, h, shown, &iommus, plan.link.count);
+	ret = create_instance(cfg, &machine, name, fs, h, shown, &iommus, &low,
+			      plan.link.count);
 	if (ret)
 		goto out;
 	ret = mkfs_instance_id(fs, name, &id);
