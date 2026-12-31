@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <limits.h>
+#include <net/if.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -119,9 +120,24 @@ void ops_free(struct ops *o)
 	self_info_free(&o->self);
 }
 
+/*
+ * The successor's own NICs lose their drivers while an IOMMU changes
+ * hands, and come back as new interfaces.
+ */
+static void note_own_network(struct ops *o)
+{
+	int ret = o->env.net_collect ? o->env.net_collect(&o->own_network) : 0;
+
+	if (ret)
+		log_warn("network: cannot read the successor's own interfaces: %s", strerror(-ret));
+}
+
 int ops_fence(struct ops *o)
 {
-	int ret = o->env.fence_fn(MK_ID_PREDECESSOR);
+	int ret;
+
+	note_own_network(o);
+	ret = o->env.fence_fn(MK_ID_PREDECESSOR);
 
 	if (ret)
 		log_err("fence of the predecessor failed: %s", strerror(-ret));
@@ -525,6 +541,29 @@ static int restore_network(struct ops *o)
 	return error;
 }
 
+/* Only what came back as a new interface: one that ran on has it all still. */
+static int restore_own_network(struct ops *o)
+{
+	const struct netsnap_env *env = o->env.net_env;
+	struct netsnap *s = &o->own_network;
+	size_t i, n = 0;
+	int error;
+
+	for (i = 0; i < s->count; i++) {
+		char name[IFNAMSIZ];
+		int ifindex;
+
+		if (!env->find(s->links[i].pci, 0, name, sizeof(name), &ifindex) &&
+		    ifindex == s->links[i].ifindex)
+			continue;
+		s->links[n++] = s->links[i];
+	}
+	s->count = n;
+	/* The machine's own routes, back by now, go before these */
+	netsnap_apply_keep_routes(env, s, NULL, &error);
+	return error;
+}
+
 /*
  * Before the memory, so that whatever DMA the predecessor left running is
  * stopped by the time it is hot-added, and the machine answers on its
@@ -532,15 +571,18 @@ static int restore_network(struct ops *o)
  */
 int ops_devices(struct ops *o)
 {
-	int ret = ops_adopt_devices(o), net = 0;
+	int ret = ops_adopt_devices(o), net = 0, own = 0;
 
 	if (o->env.network && o->env.net_env)
 		net = restore_network(o);
+	/* After the machine's NICs, which may hold the names of these until then */
+	if (o->env.net_env)
+		own = restore_own_network(o);
 	/* After the wait for the NICs, which gives modules time to load */
 	watch_undriven(o);
 	if (o->env.standby_link)
 		standby_link_all_ports(o->env.link_env, o->env.standby_link);
-	return ret ? ret : net;
+	return ret ? ret : net ? net : own;
 }
 
 /*

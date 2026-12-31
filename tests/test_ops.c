@@ -545,6 +545,72 @@ static void a_takeover_reports_the_devices_it_did_without(void)
 	take_over_without_a_nic("applied\n", -ENODEV);
 }
 
+/* The NIC on bus 6 ran on through the takeover; the one on bus 9 came back as interface 12. */
+static char net_trace[256];
+
+static int own_nics(struct netsnap *s)
+{
+	return netsnap_parse("link 0000:06:00.0 eth0 52:54:00:00:00:06 1500\n"
+			     "addr 0000:06:00.0 10.0.6.1/24 - forever forever\n"
+			     "link 0000:09:00.0 eth1 52:54:00:00:00:09 1500\n"
+			     "addr 0000:09:00.0 10.0.9.1/24 - forever forever\n"
+			     "route 0000:09:00.0 0.0.0.0/0 10.0.9.254 0 3 0\n", s) ||
+	       (s->links[0].ifindex = 2, s->links[1].ifindex = 3, 0);
+}
+
+static int find_own_nic(const char *id, unsigned int wait_ms, char *name, size_t len, int *ifindex)
+{
+	bool ran_on = !strcmp(id, "0000:06:00.0");
+
+	(void)wait_ms;
+	snprintf(name, len, "%s", ran_on ? "eth0" : "eth2");
+	*ifindex = ran_on ? 2 : 12;
+	return 0;
+}
+
+static int trace_talk(void *ctx, struct rtnl_req *r)
+{
+	const int *index = rtnl_body(&r->hdr);
+	char line[32];
+
+	(void)ctx;
+	if (r->hdr.nlmsg_type == RTM_NEWROUTE) {
+		snprintf(line, sizeof(line), "route%s;",
+			 r->hdr.nlmsg_flags & NLM_F_REPLACE ? " replaces" : "");
+		strcat(net_trace, line);
+		return -EEXIST;
+	}
+	/* The interface index is the second word of both messages */
+	snprintf(line, sizeof(line), "%s %d;",
+		 r->hdr.nlmsg_type == RTM_NEWADDR ? "addr" : "link", index[1]);
+	strcat(net_trace, line);
+	return 0;
+}
+
+static time_t any_time(void)
+{
+	return 1;
+}
+
+static void the_successors_own_nic_gets_its_addresses_back(void)
+{
+	static const struct netsnap_env nics = { find_own_nic, trace_talk, any_time, NULL };
+	struct ops o;
+
+	setup_env(NULL);
+	env.net_collect = own_nics;
+	env.net_env = &nics;
+	net_trace[0] = '\0';
+	CHECK_EQ(ops_init(&o, &env), 0);
+	CHECK_EQ(ops_fence(&o), 0);
+	CHECK_STREQ(net_trace, "");
+	CHECK_EQ(ops_devices(&o), 0);
+	CHECK_STREQ(net_trace, "link 12;link 12;addr 12;route;");
+	ops_free(&o);
+	env.net_collect = NULL;
+	env.net_env = NULL;
+}
+
 static char *read_text(const char *base, const char *rel)
 {
 	char path[1024], *text;
@@ -841,6 +907,7 @@ TEST_MAIN({
 	RUN(adopt_devices_takes_every_function_it_lacks_but_bridges);
 	RUN(a_device_that_fails_does_not_stop_the_others);
 	RUN(a_takeover_reports_the_devices_it_did_without);
+	RUN(the_successors_own_nic_gets_its_addresses_back);
 	RUN(reset_devices_resets_each_before_its_driver_probes);
 	RUN(adopt_leaves_out_cpus_named_faulty);
 	RUN(without_reset_drivers_bind_as_devices_join);

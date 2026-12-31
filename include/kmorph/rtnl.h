@@ -79,6 +79,7 @@ struct rtmsg {
 #define NLM_F_MULTI	0x02
 #define NLM_F_ACK	0x04
 #define NLM_F_REPLACE	0x100
+#define NLM_F_EXCL	0x200
 #define NLM_F_DUMP	0x300
 #define NLM_F_CREATE	0x400
 

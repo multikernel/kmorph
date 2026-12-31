@@ -445,6 +445,11 @@ static const struct netsnap *load_network(void)
 	return NULL;
 }
 
+static int own_network(struct netsnap *s)
+{
+	return netsnap_collect("/sys/class/net", NULL, s);
+}
+
 static int daemon_setup(struct daemon *d)
 {
 	static struct takeover_ops tk_ops;
@@ -461,6 +466,7 @@ static int daemon_setup(struct daemon *d)
 		.fence_fn = mksys_fence,
 		.network = load_network(),
 		.net_env = &netsnap_default_env,
+		.net_collect = own_network,
 		.net_restored_path = STATE_DIR "/network-restored",
 		.link_env = &standby_link_default_env,
 		.next_memory = d->cfg.memory,

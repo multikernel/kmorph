@@ -49,7 +49,7 @@ struct netsnap_link {
 	char name[16];
 	uint8_t mac[6];
 	unsigned int mtu;
-	int ifindex;	/* on the predecessor, while collecting */
+	int ifindex;	/* where it was collected; 0 once parsed from text */
 	struct netsnap_addr addrs[NETSNAP_MAX_ADDRS];
 	size_t naddrs;
 	struct netsnap_route routes[NETSNAP_MAX_ROUTES];
@@ -92,6 +92,9 @@ extern const struct netsnap_env netsnap_default_env;
  */
 int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *restored,
 		  int *error);
+/* The same, but a route that exists already stays as it is. */
+int netsnap_apply_keep_routes(const struct netsnap_env *env, const struct netsnap *s,
+			      bool *restored, int *error);
 
 /* Puts a link's addresses and routes on the interface ifindex; the first failure, or 0. */
 int netsnap_apply_addrs(const struct netsnap_env *env, const struct netsnap_link *l,

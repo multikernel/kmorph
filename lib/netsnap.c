@@ -581,8 +581,9 @@ static int restore_addr(const struct netsnap_env *env, const struct netsnap_addr
 	return env->talk(env->ctx, &r);
 }
 
+/* on_conflict is NLM_F_REPLACE, or NLM_F_EXCL to keep a route that exists. */
 static int restore_route(const struct netsnap_env *env, const struct netsnap_route *rt,
-			 int ifindex)
+			 int ifindex, uint16_t on_conflict)
 {
 	struct rtmsg m = {
 		.rtm_family = rt->family,
@@ -594,8 +595,9 @@ static int restore_route(const struct netsnap_env *env, const struct netsnap_rou
 	};
 	uint32_t oif = ifindex;
 	struct rtnl_req r;
+	int ret;
 
-	rtnl_req_init(&r, RTM_NEWROUTE, NLM_F_CREATE | NLM_F_REPLACE, &m, sizeof(m));
+	rtnl_req_init(&r, RTM_NEWROUTE, NLM_F_CREATE | on_conflict, &m, sizeof(m));
 	if (rt->dst_len)
 		rtnl_req_attr(&r, RTA_DST, rt->dst, addr_len(rt->family));
 	if (rt->has_gw)
@@ -603,11 +605,12 @@ static int restore_route(const struct netsnap_env *env, const struct netsnap_rou
 	rtnl_req_attr(&r, RTA_OIF, &oif, sizeof(oif));
 	if (rt->metric)
 		rtnl_req_attr(&r, RTA_PRIORITY, &rt->metric, sizeof(rt->metric));
-	return env->talk(env->ctx, &r);
+	ret = env->talk(env->ctx, &r);
+	return on_conflict == NLM_F_EXCL && ret == -EEXIST ? 0 : ret;
 }
 
 static int restore_routes(const struct netsnap_env *env, const struct netsnap_link *l,
-			  int ifindex)
+			  int ifindex, uint16_t on_conflict)
 {
 	int pass, first = 0;
 	size_t i;
@@ -620,7 +623,7 @@ static int restore_routes(const struct netsnap_env *env, const struct netsnap_li
 
 			if (rt->has_gw != (pass == 1))
 				continue;
-			ret = restore_route(env, rt, ifindex);
+			ret = restore_route(env, rt, ifindex, on_conflict);
 			if (!ret)
 				continue;
 			log_warn("network: %s: route %zu not restored: %s", l->name, i,
@@ -632,8 +635,8 @@ static int restore_routes(const struct netsnap_env *env, const struct netsnap_li
 	return first;
 }
 
-int netsnap_apply_addrs(const struct netsnap_env *env, const struct netsnap_link *l,
-			int ifindex)
+static int apply_addrs(const struct netsnap_env *env, const struct netsnap_link *l,
+		       int ifindex, uint16_t on_conflict)
 {
 	int ret, first = 0;
 	size_t j;
@@ -649,12 +652,18 @@ int netsnap_apply_addrs(const struct netsnap_env *env, const struct netsnap_link
 				first = ret;
 		}
 	}
-	ret = restore_routes(env, l, ifindex);
+	ret = restore_routes(env, l, ifindex, on_conflict);
 	return first ? first : ret;
 }
 
-int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *restored,
-		  int *error)
+int netsnap_apply_addrs(const struct netsnap_env *env, const struct netsnap_link *l,
+			int ifindex)
+{
+	return apply_addrs(env, l, ifindex, NLM_F_REPLACE);
+}
+
+static int apply(const struct netsnap_env *env, const struct netsnap *s, bool *restored,
+		 int *error, uint16_t on_conflict)
 {
 	char done[768] = "";
 	size_t i, len = 0;
@@ -688,7 +697,7 @@ int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *
 				first = ret;
 			continue;
 		}
-		ret = netsnap_apply_addrs(env, l, ifindex);
+		ret = apply_addrs(env, l, ifindex, on_conflict);
 		if (carried && !first)
 			first = identity ? identity : ret;
 		if (len < sizeof(done))
@@ -703,4 +712,16 @@ int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *
 	if (error)
 		*error = first;
 	return up;
+}
+
+int netsnap_apply(const struct netsnap_env *env, const struct netsnap *s, bool *restored,
+		  int *error)
+{
+	return apply(env, s, restored, error, NLM_F_REPLACE);
+}
+
+int netsnap_apply_keep_routes(const struct netsnap_env *env, const struct netsnap *s,
+			      bool *restored, int *error)
+{
+	return apply(env, s, restored, error, NLM_F_EXCL);
 }

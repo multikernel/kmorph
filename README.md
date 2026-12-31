@@ -473,6 +473,12 @@ detection: the addresses were the machine's a moment ago. The MAC does not
 change, so neighbours need no gratuitous ARP. A lease that ran out in
 between is not restored.
 
+A NIC in `devices` is the successor's own, with addresses of its own. It
+runs on through the takeover, unless the successor takes over an IOMMU:
+the NIC then loses its driver for a moment and comes back as a new
+interface. kmorphd notes the successor's interfaces right before the
+fence, and puts back those that did not run on.
+
 A crash leaves no time to send the record, so it has to be in the
 successor beforehand and current. `kmorph arm` forwards it beside the
 config, and `kmorph watch` sends it again whenever an interface, address or

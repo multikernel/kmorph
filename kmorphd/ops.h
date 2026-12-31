@@ -30,6 +30,7 @@ struct ops_env {
 	int (*fence_fn)(int mk_id);
 	const struct netsnap *network;	/* identity of the NICs to adopt; NULL: none */
 	const struct netsnap_env *net_env;
+	int (*net_collect)(struct netsnap *s);	/* the NICs this kernel has; NULL: not asked */
 	const char *net_restored_path;	/* lists the interfaces put back, for the network manager */
 	const struct stlink *standby_link;	/* NULL: the standby services had none */
 	const struct standby_link_env *link_env;
@@ -54,6 +55,7 @@ struct ops {
 	const struct pci_ids **undriven;	/* those it drove that no driver has bound yet */
 	size_t undriven_count;
 	size_t devices_adopted;
+	struct netsnap own_network;	/* the NICs the successor had before the fence */
 };
 
 int ops_init(struct ops *o, const struct ops_env *env);
