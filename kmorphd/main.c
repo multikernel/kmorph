@@ -462,6 +462,7 @@ static int daemon_setup(struct daemon *d)
 		.dump_path = d->cfg.dump,
 		.dump_pending_path = DUMP_PENDING_PATH,
 		.pci_bus = PCI_BUS_ROOT,
+		.screen_driver = "/sys/bus/platform/drivers/simple-framebuffer",
 		.reset_devices = d->cfg.reset_devices,
 		.fence_fn = mksys_fence,
 		.network = load_network(),

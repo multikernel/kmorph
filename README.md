@@ -595,10 +595,12 @@ successor as a `simple-framebuffer` node under `/chosen`, with
 `console=tty0` on its command line. The successor's own text console then
 writes to that memory with no driver for the display controller. Its
 messages appear once its framebuffer driver is up, a second or so into
-its boot, and both kernels draw on the screen until the takeover. kmorph
-places the picture of a screen a successor was itself handed this way
-and of the ASPEED BMC display (`ast`); for other display drivers
-`kmorph arm` refuses `tty0`. A screen takes no `console_login`.
+its boot, and both kernels draw on the screen until the takeover. The
+screen stands still for the fence, while the successor finds the machine's
+PCI devices, and shows new messages again after it. kmorph places the
+picture of a screen a successor was itself handed this way and of the
+ASPEED BMC display (`ast`); for other display drivers `kmorph arm`
+refuses `tty0`. A screen takes no `console_login`.
 
 With `console_login` set as well, kmorphd puts the login program on the
 line after the takeover, so the serial console that showed the

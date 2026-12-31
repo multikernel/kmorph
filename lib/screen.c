@@ -1,3 +1,4 @@
+#include <dirent.h>
 #include <errno.h>
 #include <inttypes.h>
 #include <limits.h>
@@ -216,4 +217,48 @@ int screen_emit(void *fdt, const struct screen *s)
 	if (!ret)
 		ret = fdt_property_string(fdt, "format", s->format);
 	return ret;
+}
+
+/* The devices of a driver are the links in its directory, but for its module */
+static int bound_device(const char *driver_dir, char *dev, size_t size)
+{
+	DIR *d = opendir(driver_dir);
+	struct dirent *e;
+	char target[1];
+	int ret = 0;
+
+	*dev = '\0';
+	if (!d)
+		return errno == ENOENT ? 0 : -errno;
+	while (!*dev && !ret && (e = readdir(d))) {
+		if (!strcmp(e->d_name, "module") ||
+		    readlinkat(dirfd(d), e->d_name, target, sizeof(target)) < 0)
+			continue;
+		if (strlen(e->d_name) < size)
+			strcpy(dev, e->d_name);
+		else
+			ret = -ENAMETOOLONG;
+	}
+	closedir(d);
+	return ret;
+}
+
+static int write_dev(const char *driver_dir, const char *attr, const char *dev)
+{
+	char path[PATH_MAX];
+	int ret = join(path, driver_dir, attr);
+
+	return ret ? ret : file_write(path, dev, strlen(dev));
+}
+
+int screen_unbind(const char *driver_dir, char *dev, size_t size)
+{
+	int ret = bound_device(driver_dir, dev, size);
+
+	return ret || !*dev ? ret : write_dev(driver_dir, "unbind", dev);
+}
+
+int screen_bind(const char *driver_dir, const char *dev)
+{
+	return write_dev(driver_dir, "bind", dev);
 }

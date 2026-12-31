@@ -26,6 +26,7 @@ struct ops_env {
 	const char *dump_path;		/* NULL: adopt the predecessor's memory at once */
 	const char *dump_pending_path;	/* where the memory left for kmorph dump is recorded */
 	const char *pci_bus;		/* the PCI bus in sysfs */
+	const char *screen_driver;	/* drives the screen this kernel was handed; NULL: none */
 	bool reset_devices;		/* reset each adopted device before its driver binds */
 	int (*fence_fn)(int mk_id);
 	const struct netsnap *network;	/* identity of the NICs to adopt; NULL: none */

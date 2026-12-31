@@ -14,7 +14,7 @@
 static char root[] = "/tmp/kmorph-test-ops-XXXXXX";
 static char devtree[512], sysfs[512], iomem[512], dumpfile[512], blocksize[512];
 static char poolclaim[512], cmdline[512], pending[512];
-static char pci[512];
+static char pci[512], screen_driver[512];
 static int fenced_ids[8], fenced_count;
 
 static int fake_fence(int mk_id)
@@ -142,6 +142,7 @@ static void setup_env(const char *dump)
 	env.fence_fn = fake_fence;
 	fenced_count = 0;
 	env.pci_bus = pci;
+	env.screen_driver = NULL;
 	env.reset_devices = false;
 }
 
@@ -744,6 +745,75 @@ static void a_failed_fence_lets_drivers_bind_again(void)
 	ops_free(&o);
 }
 
+static int screen_fence_result;
+
+static int fence_without_a_screen(int mk_id)
+{
+	char *text = read_text(screen_driver, "unbind");
+
+	(void)mk_id;
+	CHECK_STREQ(text, "94000000.framebuffer");
+	free(text);
+	text = read_text(screen_driver, "bind");
+	CHECK_STREQ(text, "");
+	free(text);
+	return screen_fence_result;
+}
+
+static void check_screen_across_fence(int result)
+{
+	struct ops o;
+	char *text;
+
+	setup_env(NULL);
+	env.fence_fn = fence_without_a_screen;
+	env.screen_driver = screen_driver;
+	screen_fence_result = result;
+	put_rel(screen_driver, "bind", "", 0);
+	put_rel(screen_driver, "unbind", "", 0);
+	CHECK_EQ(ops_init(&o, &env), 0);
+	CHECK_EQ(ops_fence(&o), result);
+	text = read_text(screen_driver, "bind");
+	CHECK_STREQ(text, "94000000.framebuffer");
+	free(text);
+	ops_free(&o);
+}
+
+static void the_screen_has_no_driver_during_the_fence(void)
+{
+	char path[1024];
+
+	mkdir(screen_driver, 0755);
+	snprintf(path, sizeof(path), "%s/module", screen_driver);
+	CHECK_EQ(symlink("../simplefb", path), 0);
+	snprintf(path, sizeof(path), "%s/94000000.framebuffer", screen_driver);
+	CHECK_EQ(symlink("../94000000.framebuffer", path), 0);
+	check_screen_across_fence(0);
+	check_screen_across_fence(-ETIMEDOUT);
+}
+
+static void a_screen_driver_without_a_screen_is_left_alone(void)
+{
+	char path[1024], *text;
+	struct ops o;
+
+	setup_env(NULL);
+	env.screen_driver = screen_driver;
+	snprintf(path, sizeof(path), "%s/94000000.framebuffer", screen_driver);
+	CHECK_EQ(unlink(path), 0);
+	put_rel(screen_driver, "bind", "", 0);
+	put_rel(screen_driver, "unbind", "", 0);
+	CHECK_EQ(ops_init(&o, &env), 0);
+	CHECK_EQ(ops_fence(&o), 0);
+	text = read_text(screen_driver, "unbind");
+	CHECK_STREQ(text, "");
+	free(text);
+	text = read_text(screen_driver, "bind");
+	CHECK_STREQ(text, "");
+	free(text);
+	ops_free(&o);
+}
+
 static void the_iommus_of_the_machine_are_not_adopted(void)
 {
 	struct ops o;
@@ -942,6 +1012,7 @@ TEST_MAIN({
 	snprintf(cmdline, sizeof(cmdline), "%s/cmdline", root);
 	snprintf(pending, sizeof(pending), "%s/dump-pending", root);
 	snprintf(pci, sizeof(pci), "%s/pci", root);
+	snprintf(screen_driver, sizeof(screen_driver), "%s/simple-framebuffer", root);
 	populate();
 	RUN(init_reads_identity_and_host_tree);
 	RUN(init_fails_without_host_tree);
@@ -962,6 +1033,8 @@ TEST_MAIN({
 	RUN(adopt_leaves_out_cpus_named_faulty);
 	RUN(without_reset_devices_are_left_as_they_are);
 	RUN(a_failed_fence_lets_drivers_bind_again);
+	RUN(the_screen_has_no_driver_during_the_fence);
+	RUN(a_screen_driver_without_a_screen_is_left_alone);
 	RUN(the_iommus_of_the_machine_are_not_adopted);
 	RUN(devices_the_predecessor_drove_are_watched_until_bound);
 	RUN(quiesced_devices_let_the_successor_claim_the_iommu);

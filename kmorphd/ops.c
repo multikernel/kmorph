@@ -16,6 +16,7 @@
 #include "kmorph/memblock.h"
 #include "kmorph/mksys.h"
 #include "kmorph/pci.h"
+#include "kmorph/screen.h"
 #include "ops.h"
 
 /*
@@ -153,14 +154,42 @@ static int release_drivers(struct ops *o)
 	return ret;
 }
 
-/* An x86 kernel finds the predecessor's devices before the fence returns. */
+static void release_screen(struct ops *o, char *dev, size_t size)
+{
+	int ret;
+
+	*dev = '\0';
+	if (!o->env.screen_driver)
+		return;
+	ret = screen_unbind(o->env.screen_driver, dev, size);
+	if (ret)
+		log_err("cannot release the screen: %s", strerror(-ret));
+}
+
+static void restore_screen(struct ops *o, const char *dev)
+{
+	int ret = *dev ? screen_bind(o->env.screen_driver, dev) : 0;
+
+	if (ret)
+		log_err("cannot restore the screen: %s", strerror(-ret));
+}
+
+/*
+ * An x86 kernel finds the predecessor's devices before the fence returns.
+ * While the driver of the screen holds its memory, the kernel cannot claim
+ * the window of the bridge above and closes it, and the next message drawn
+ * hangs the machine.
+ */
 int ops_fence(struct ops *o)
 {
+	char screen[NAME_MAX + 1];
 	int ret;
 
 	note_own_network(o);
 	hold_drivers(o);
+	release_screen(o, screen, sizeof(screen));
 	ret = o->env.fence_fn(MK_ID_PREDECESSOR);
+	restore_screen(o, screen);
 
 	if (ret) {
 		log_err("fence of the predecessor failed: %s", strerror(-ret));
