@@ -21,6 +21,8 @@
 #define BZ_HEADER_END		0x250
 #define BZ_MIN_VERSION		0x0208
 
+#define SIZE_APPENDED		4
+
 static uint16_t le16(const unsigned char *p)
 {
 	return p[0] | (p[1] << 8);
@@ -160,7 +162,7 @@ static int run_decompressor(const char *tool, int in_fd, int out_fd)
 		return -errno;
 	if (!WIFEXITED(status) || WEXITSTATUS(status) == 127)
 		return -ENOEXEC;
-	/* Some tools exit nonzero over trailing bytes; the ELF check decides. */
+	/* Whatever the exit status, the ELF check decides. */
 	return 0;
 }
 
@@ -194,6 +196,12 @@ static int extract_vmlinux(const unsigned char *image, size_t len)
 	tool = vmlinux_decompressor(image + off, plen);
 	if (!tool)
 		return -ENOTSUP;
+	/*
+	 * The kernel build appends the uncompressed size to every format but
+	 * gzip, which has it already; the tools take it for another frame.
+	 */
+	if (strcmp(tool, "gzip"))
+		plen -= plen < SIZE_APPENDED ? plen : SIZE_APPENDED;
 
 	in_fd = memfd_with("kmorph-payload", image + off, plen);
 	if (in_fd < 0)

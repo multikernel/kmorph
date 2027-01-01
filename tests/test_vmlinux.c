@@ -1,3 +1,4 @@
+#include <fcntl.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -111,6 +112,58 @@ static void open_extracts_gzipped_bzimage_into_memfd(void)
 	CHECK_EQ(read(fd, back, sizeof(back)), 136);
 	CHECK(memcmp(back, elf, 136) == 0);
 	close(fd);
+}
+
+/* The kernel build appends the uncompressed size to every format but gzip. */
+static void the_appended_size_is_kept_from_the_decompressor(void)
+{
+	static const char *const tools[] = { "zstd", "xz", "xz --format=lzma", "lz4 -l" };
+	unsigned char elf[160], img[4096], back[256];
+	uint32_t elf_len = fake_elf(elf);
+	char path[256], packed[256], errors[256], cmd[1024];
+	size_t i;
+
+	snprintf(path, sizeof(path), "%s/sized", dir);
+	snprintf(packed, sizeof(packed), "%s/sized.packed", dir);
+	snprintf(errors, sizeof(errors), "%s/sized.errors", dir);
+	for (i = 0; i < sizeof(tools) / sizeof(*tools); i++) {
+		size_t len, img_len;
+		int fd, err_fd, saved;
+		char *text;
+		void *data;
+
+		snprintf(cmd, sizeof(cmd), "%s --version >/dev/null 2>&1", tools[i]);
+		if (system(cmd)) {
+			printf("    skipped: no %s\n", tools[i]);
+			continue;
+		}
+		CHECK_EQ(file_write(path, elf, elf_len), 0);
+		snprintf(cmd, sizeof(cmd), "%s -c < %s > %s", tools[i], path, packed);
+		CHECK_EQ(system(cmd), 0);
+		CHECK_EQ(file_read(packed, &data, &len), 0);
+		img_len = fake_bzimage(img, data, len);
+		free(data);
+		memcpy(img + img_len, &elf_len, sizeof(elf_len));
+		*(uint32_t *)(img + 0x24c) += sizeof(elf_len);
+		CHECK_EQ(file_write(path, img, img_len + sizeof(elf_len)), 0);
+
+		fflush(stderr);
+		saved = dup(STDERR_FILENO);
+		err_fd = open(errors, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+		dup2(err_fd, STDERR_FILENO);
+		close(err_fd);
+		fd = vmlinux_open(path);
+		dup2(saved, STDERR_FILENO);
+		close(saved);
+
+		CHECK(fd >= 0);
+		CHECK_EQ(read(fd, back, sizeof(back)), 136);
+		CHECK(memcmp(back, elf, 136) == 0);
+		close(fd);
+		CHECK_EQ(file_read_string(errors, &text), 0);
+		CHECK_STREQ(text, "");
+		free(text);
+	}
 }
 
 /* Real kernels are far larger than the head the trimmer inspects. */
@@ -233,6 +286,7 @@ TEST_MAIN({
 	RUN(decompressor_is_chosen_by_magic);
 	RUN(open_returns_elf_files_as_they_are);
 	RUN(open_extracts_gzipped_bzimage_into_memfd);
+	RUN(the_appended_size_is_kept_from_the_decompressor);
 	RUN(open_keeps_an_elf_larger_than_the_inspected_head);
 	RUN(open_returns_arm64_images_as_they_are);
 	RUN(version_of_a_bzimage_comes_from_its_header);
