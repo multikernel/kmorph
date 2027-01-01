@@ -5,11 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
-#include <sys/wait.h>
 #include <unistd.h>
 
 #include "kmorph/file.h"
 #include "kmorph/vmlinux.h"
+#include "decompress.h"
 
 /* x86 boot protocol header fields (Documentation/arch/x86/boot.rst) */
 #define BZ_SETUP_SECTS		0x1f1
@@ -20,8 +20,6 @@
 #define BZ_PAYLOAD_LENGTH	0x24c
 #define BZ_HEADER_END		0x250
 #define BZ_MIN_VERSION		0x0208
-
-#define SIZE_APPENDED		4
 
 static uint16_t le16(const unsigned char *p)
 {
@@ -68,30 +66,6 @@ bool vmlinux_is_arm64_image(const void *image, size_t len)
 	       !memcmp(p + ARM64_IMAGE_MAGIC_OFFSET, "ARM\x64", 4);
 }
 
-static const struct {
-	const char *magic;
-	size_t magic_len;
-	const char *name;
-} decompressors[] = {
-	{ "\x1f\x8b", 2, "gzip" },
-	{ "\xfd" "7zXZ\x00", 6, "xz" },
-	{ "\x28\xb5\x2f\xfd", 4, "zstd" },
-	{ "\x02\x21\x4c\x18", 4, "lz4" },
-	{ "\x04\x22\x4d\x18", 4, "lz4" },
-	{ "\x5d\x00", 2, "lzma" },
-};
-
-const char *vmlinux_decompressor(const void *payload, size_t len)
-{
-	size_t i;
-
-	for (i = 0; i < sizeof(decompressors) / sizeof(*decompressors); i++)
-		if (len >= decompressors[i].magic_len &&
-		    !memcmp(payload, decompressors[i].magic, decompressors[i].magic_len))
-			return decompressors[i].name;
-	return NULL;
-}
-
 /*
  * A relocatable kernel appends its relocation table after the ELF image;
  * the loader wants the image alone.
@@ -122,50 +96,6 @@ size_t vmlinux_elf_size(const void *elf, size_t len)
 	return end;
 }
 
-static int memfd_with(const char *name, const void *data, size_t len)
-{
-	int fd = memfd_create(name, MFD_CLOEXEC);
-
-	if (fd < 0)
-		return -errno;
-	while (len) {
-		ssize_t n = write(fd, data, len);
-
-		if (n < 0) {
-			close(fd);
-			return -errno;
-		}
-		data = (const char *)data + n;
-		len -= n;
-	}
-	lseek(fd, 0, SEEK_SET);
-	return fd;
-}
-
-static int run_decompressor(const char *tool, int in_fd, int out_fd)
-{
-	pid_t pid = fork();
-	int status;
-
-	if (pid < 0)
-		return -errno;
-	if (pid == 0) {
-		dup2(in_fd, STDIN_FILENO);
-		dup2(out_fd, STDOUT_FILENO);
-		if (!strcmp(tool, "lzma"))
-			execlp("xz", "xz", "--format=lzma", "-dc", (char *)NULL);
-		else
-			execlp(tool, tool, "-dc", (char *)NULL);
-		_exit(127);
-	}
-	if (waitpid(pid, &status, 0) < 0)
-		return -errno;
-	if (!WIFEXITED(status) || WEXITSTATUS(status) == 127)
-		return -ENOEXEC;
-	/* Whatever the exit status, the ELF check decides. */
-	return 0;
-}
-
 static int trim_to_elf(int fd)
 {
 	unsigned char head[64 * 1024];
@@ -186,41 +116,23 @@ static int trim_to_elf(int fd)
 
 static int extract_vmlinux(const unsigned char *image, size_t len)
 {
-	const char *tool;
 	size_t off, plen;
-	int in_fd, out_fd, ret;
+	int fd, ret;
 
 	ret = vmlinux_locate_payload(image, len, &off, &plen);
 	if (ret)
 		return ret;
-	tool = vmlinux_decompressor(image + off, plen);
-	if (!tool)
-		return -ENOTSUP;
-	/*
-	 * The kernel build appends the uncompressed size to every format but
-	 * gzip, which has it already; the tools take it for another frame.
-	 */
-	if (strcmp(tool, "gzip"))
-		plen -= plen < SIZE_APPENDED ? plen : SIZE_APPENDED;
-
-	in_fd = memfd_with("kmorph-payload", image + off, plen);
-	if (in_fd < 0)
-		return in_fd;
-	out_fd = memfd_create("kmorph-vmlinux", MFD_CLOEXEC);
-	if (out_fd < 0) {
-		close(in_fd);
+	fd = memfd_create("kmorph-vmlinux", MFD_CLOEXEC);
+	if (fd < 0)
 		return -errno;
-	}
-
-	ret = run_decompressor(tool, in_fd, out_fd);
-	close(in_fd);
+	ret = decompress_payload(image + off, plen, fd);
 	if (!ret)
-		ret = trim_to_elf(out_fd);
+		ret = trim_to_elf(fd);
 	if (ret) {
-		close(out_fd);
+		close(fd);
 		return ret;
 	}
-	return out_fd;
+	return fd;
 }
 
 static const char *bzimage_version(const char *image, size_t len)

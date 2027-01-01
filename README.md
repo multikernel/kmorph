@@ -63,8 +63,8 @@ directly and needs no other tool.
   `CONFIG_DRM_SIMPLEDRM` and `CONFIG_FRAMEBUFFER_CONSOLE` built in, and a
   multikernel kernel that takes a `framebuffer` node in instance-create.
 - On the predecessor: root, dracut or initramfs-tools for the successor
-  image unless `initrd` names one, and `gzip`, `xz`, `zstd` or `lz4` if the
-  kernel image is a compressed bzImage rather than an ELF vmlinux.
+  image unless `initrd` names one. On x86-64 the kernel image is an ELF
+  vmlinux or a bzImage compressed with gzip, zstd, lz4, xz or lzma.
 - For [standby services](#standby-services): dracut on the predecessor, and
   a successor kernel based on Linux 7.0 or later, which can `pivot_root`
   out of an initramfs, with `CONFIG_TMPFS=y`. For them to serve before the
@@ -82,14 +82,16 @@ make install         # binaries to $(PREFIX)/bin, default /usr/local
 make packages        # a .deb and an .rpm in build/pkg, with nfpm
 ```
 
-The dependencies are libc, musl-gcc for the static kmorphd the successor
-runs, and the libfdt sources vendored under lib/fdt. `make install`
+The dependencies are libc, libzstd, liblz4, liblzma and zlib for kmorph
+(`libzstd-dev liblz4-dev liblzma-dev zlib1g-dev` on Debian and Ubuntu),
+musl-gcc for the static kmorphd the successor runs, and the libfdt sources
+vendored under lib/fdt. `make install`
 honours `PREFIX` and `DESTDIR` and puts an annotated `kmorph.conf.example`
 in `/etc/kmorph`.
 
 To build for another architecture, set `CROSS_COMPILE` as for the kernel;
-`STATIC=1` links both programs statically, against the cross toolchain's
-own libc:
+`STATIC=1` links both programs statically. kmorph needs the compression
+libraries of the target, as static libraries for `STATIC=1`:
 
 ```bash
 make CROSS_COMPILE=aarch64-linux-gnu- STATIC=1

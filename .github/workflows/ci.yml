@@ -24,7 +24,8 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends musl-tools cpio
+          sudo apt-get install -y --no-install-recommends musl-tools cpio \
+            libzstd-dev liblz4-dev liblzma-dev zlib1g-dev zstd lz4 xz-utils
       - name: Build
         run: make -j"$(nproc)"
       - name: Test

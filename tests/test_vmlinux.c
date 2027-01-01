@@ -1,4 +1,3 @@
-#include <fcntl.h>
 #include <stdlib.h>
 #include <unistd.h>
 
@@ -61,16 +60,6 @@ static void bzimage_payload_is_located_by_header_fields(void)
 	CHECK(vmlinux_locate_payload(img, len - 1, &off, &plen) < 0);
 }
 
-static void decompressor_is_chosen_by_magic(void)
-{
-	CHECK_STREQ(vmlinux_decompressor("\x1f\x8b", 2), "gzip");
-	CHECK_STREQ(vmlinux_decompressor("\xfd" "7zXZ\x00", 6), "xz");
-	CHECK_STREQ(vmlinux_decompressor("\x28\xb5\x2f\xfd", 4), "zstd");
-	CHECK_STREQ(vmlinux_decompressor("\x02\x21\x4c\x18", 4), "lz4");
-	CHECK_STREQ(vmlinux_decompressor("\x5d\x00", 2), "lzma");
-	CHECK(vmlinux_decompressor("\x89LZO", 4) == NULL);
-}
-
 static void open_returns_elf_files_as_they_are(void)
 {
 	unsigned char elf[160], back[160];
@@ -114,56 +103,78 @@ static void open_extracts_gzipped_bzimage_into_memfd(void)
 	close(fd);
 }
 
-/* The kernel build appends the uncompressed size to every format but gzip. */
-static void the_appended_size_is_kept_from_the_decompressor(void)
+/*
+ * As the kernel build does it: every format but gzip gets the uncompressed
+ * size appended. Large enough for more than one block of lz4.
+ */
+static void every_format_of_a_bzimage_is_extracted(void)
 {
-	static const char *const tools[] = { "zstd", "xz", "xz --format=lzma", "lz4 -l" };
-	unsigned char elf[160], img[4096], back[256];
-	uint32_t elf_len = fake_elf(elf);
-	char path[256], packed[256], errors[256], cmd[1024];
+	static const char *const tools[] = {
+		"gzip", "zstd", "xz --check=crc32 --x86 --lzma2=dict=32MiB",
+		"xz --format=lzma", "lz4 -l",
+	};
+	size_t payload_off = 9 << 20, elf_len = payload_off + 16;
+	unsigned char *elf = calloc(1, elf_len + 8), *back = malloc(elf_len);
+	uint32_t size = elf_len + 8;
+	char path[256], packed[256], cmd[1024];
 	size_t i;
 
+	fake_elf(elf);
+	*(uint64_t *)(elf + 64 + 8) = payload_off;	/* p_offset */
+	memset(elf + payload_off, 0xaa, 16);
 	snprintf(path, sizeof(path), "%s/sized", dir);
 	snprintf(packed, sizeof(packed), "%s/sized.packed", dir);
-	snprintf(errors, sizeof(errors), "%s/sized.errors", dir);
 	for (i = 0; i < sizeof(tools) / sizeof(*tools); i++) {
 		size_t len, img_len;
-		int fd, err_fd, saved;
-		char *text;
-		void *data;
+		unsigned char *img, *data;
+		int fd;
 
 		snprintf(cmd, sizeof(cmd), "%s --version >/dev/null 2>&1", tools[i]);
 		if (system(cmd)) {
 			printf("    skipped: no %s\n", tools[i]);
 			continue;
 		}
-		CHECK_EQ(file_write(path, elf, elf_len), 0);
+		CHECK_EQ(file_write(path, elf, size), 0);
 		snprintf(cmd, sizeof(cmd), "%s -c < %s > %s", tools[i], path, packed);
 		CHECK_EQ(system(cmd), 0);
-		CHECK_EQ(file_read(packed, &data, &len), 0);
+		CHECK_EQ(file_read(packed, (void **)&data, &len), 0);
+		img = malloc(5 * 512 + len + sizeof(size));
 		img_len = fake_bzimage(img, data, len);
 		free(data);
-		memcpy(img + img_len, &elf_len, sizeof(elf_len));
-		*(uint32_t *)(img + 0x24c) += sizeof(elf_len);
-		CHECK_EQ(file_write(path, img, img_len + sizeof(elf_len)), 0);
+		if (i) {
+			memcpy(img + img_len, &size, sizeof(size));
+			img_len += sizeof(size);
+			*(uint32_t *)(img + 0x24c) = len + sizeof(size);
+		}
 
-		fflush(stderr);
-		saved = dup(STDERR_FILENO);
-		err_fd = open(errors, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-		dup2(err_fd, STDERR_FILENO);
-		close(err_fd);
+		CHECK_EQ(file_write(path, img, img_len), 0);
 		fd = vmlinux_open(path);
-		dup2(saved, STDERR_FILENO);
-		close(saved);
-
 		CHECK(fd >= 0);
-		CHECK_EQ(read(fd, back, sizeof(back)), 136);
-		CHECK(memcmp(back, elf, 136) == 0);
+		CHECK_EQ(lseek(fd, 0, SEEK_END), elf_len);
+		CHECK_EQ(pread(fd, back, elf_len, 0), elf_len);
+		CHECK(memcmp(back, elf, elf_len) == 0);
 		close(fd);
-		CHECK_EQ(file_read_string(errors, &text), 0);
-		CHECK_STREQ(text, "");
-		free(text);
+
+		/* Cut short, with the size still in place */
+		memmove(img + img_len - 24, img + img_len - 4, 4);
+		*(uint32_t *)(img + 0x24c) -= 20;
+		CHECK_EQ(file_write(path, img, img_len - 20), 0);
+		CHECK_EQ(vmlinux_open(path), -EBADMSG);
+		free(img);
 	}
+	free(back);
+	free(elf);
+}
+
+static void open_refuses_an_unknown_compression(void)
+{
+	unsigned char img[4096];
+	size_t len = fake_bzimage(img, "\x89LZO compressed", 15);
+	char path[256];
+
+	snprintf(path, sizeof(path), "%s/lzo", dir);
+	CHECK_EQ(file_write(path, img, len), 0);
+	CHECK_EQ(vmlinux_open(path), -ENOTSUP);
 }
 
 /* Real kernels are far larger than the head the trimmer inspects. */
@@ -283,10 +294,10 @@ TEST_MAIN({
 	}
 	RUN(elf_size_stops_at_last_segment);
 	RUN(bzimage_payload_is_located_by_header_fields);
-	RUN(decompressor_is_chosen_by_magic);
 	RUN(open_returns_elf_files_as_they_are);
 	RUN(open_extracts_gzipped_bzimage_into_memfd);
-	RUN(the_appended_size_is_kept_from_the_decompressor);
+	RUN(every_format_of_a_bzimage_is_extracted);
+	RUN(open_refuses_an_unknown_compression);
 	RUN(open_keeps_an_elf_larger_than_the_inspected_head);
 	RUN(open_returns_arm64_images_as_they_are);
 	RUN(version_of_a_bzimage_comes_from_its_header);

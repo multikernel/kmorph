@@ -15,11 +15,11 @@ STRIP   = $(CROSS_COMPILE)strip
 endif
 
 ifeq ($(STATIC),1)
-ifeq ($(CROSS_COMPILE),)
-CC      = musl-gcc
-endif
 LDFLAGS += -static
 endif
+
+# What a bzImage may be compressed with; only kmorph loads kernels.
+KMORPH_LIBS = -lzstd -llz4 -llzma -lz
 
 WARN     = -Wall -Wextra -Werror -Wshadow -Wmissing-prototypes
 CPPFLAGS = -D_GNU_SOURCE -Iinclude -Ilib/fdt -DKMORPH_MKIMAGE='"$(PREFIX)/lib/kmorph/kmorph-mkimage"'
@@ -57,20 +57,15 @@ $(BIN)/kmorphd: $(BUILD)/kmorphd/main.o $(KMORPHD_OBJS) $(LIBKMORPH) $(FLAGS_STA
 
 $(BIN)/kmorph: $(BUILD)/kmorph/main.o $(KMORPH_OBJS) $(LIBKMORPH) $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
-	$(CC) $(LDFLAGS) -o $@ $(filter-out $(FLAGS_STAMP),$^)
+	$(CC) $(LDFLAGS) -o $@ $(filter-out $(FLAGS_STAMP),$^) $(KMORPH_LIBS)
 
 # The successor runs kmorphd from an image with no libc, so the installed
 # kmorphd is static, built with musl (the cross toolchain's libc when
 # cross compiling) in its own directory to keep the objects apart from
 # the host build the tests link against.
-ifeq ($(STATIC),1)
-KMORPHD_INSTALL = $(BIN)/kmorphd
-static-kmorphd:
-else
 KMORPHD_INSTALL = $(BUILD)/static/bin/kmorphd
 static-kmorphd:
-	$(MAKE) BUILD=$(BUILD)/static STATIC=1 $(BUILD)/static/bin/kmorphd
-endif
+	$(MAKE) BUILD=$(BUILD)/static STATIC=1 $(if $(CROSS_COMPILE),,CC=musl-gcc) $(BUILD)/static/bin/kmorphd
 
 $(LIBKMORPH): $(LIB_OBJS) $(FDT_OBJS)
 	$(AR) rcs $@ $^
@@ -96,7 +91,7 @@ $(BUILD)/kmorph/main.o: Makefile
 
 $(BUILD)/tests/%: tests/%.c $(KMORPHD_OBJS) $(KMORPH_OBJS) $(LIBKMORPH) $(FLAGS_STAMP)
 	@mkdir -p $(dir $@)
-	$(CC) $(ALL_CFLAGS) $(WARN) -Itests -Ikmorphd -Ikmorph $(LDFLAGS) -o $@ $(filter-out $(FLAGS_STAMP),$^)
+	$(CC) $(ALL_CFLAGS) $(WARN) -Itests -Ikmorphd -Ikmorph $(LDFLAGS) -o $@ $(filter-out $(FLAGS_STAMP),$^) $(KMORPH_LIBS)
 
 check: $(TEST_BINS)
 	@for t in $(TEST_BINS); do echo "== $$t"; $$t || exit 1; done
@@ -138,7 +133,7 @@ install: all
 
 # Both programs are static in a package, so the one build serves the deb
 # and the rpm on any distribution. It has its own directory because it
-# is built with another libc and PREFIX than the host build.
+# is linked differently and built with another PREFIX than the host build.
 # A tree past its release tag gets "+<commits>.g<sha>", to sort after
 # the release it follows.
 PKG_VERSION = $(VERSION)$(shell git describe --tags --match 'v$(VERSION)' 2>/dev/null | \
