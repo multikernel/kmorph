@@ -30,3 +30,11 @@ jobs:
         run: make -j"$(nproc)"
       - name: Test
         run: make -j"$(nproc)" check
+      - name: Static build, as in the packages
+        run: |
+          make -j"$(nproc)" BUILD=build/pkg STATIC=1 PREFIX=/usr DESTDIR="$PWD/build/pkg/root" install
+          if readelf -l build/pkg/root/usr/bin/kmorph build/pkg/root/usr/bin/kmorphd | grep INTERP; then
+            echo "::error::a packaged program is not static"
+            exit 1
+          fi
+          build/pkg/root/usr/bin/kmorph --version
